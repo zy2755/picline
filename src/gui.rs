@@ -23,15 +23,54 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 
-const PANEL_H: f32 = 210.0;
-const CARD_W: f32 = 150.0;
-const SPACING: f32 = 174.0;
+// ---- 卡片几何（可缩放）----
+// 基准尺寸对应缩放 100%。绘制与命中共用下面这组访问函数，换档位只改 CARD_SCALE_PCT。
+// 面板高度不是独立常量：卡片底边 = 绳最高点(ROPE_TOP + SAG_MAX) + 夹子下沿 12 + 卡高，
+// 再留 27px 给底部提示胶囊，于是 panel_h = card_h + 79（131 + 79 正是原来写死的 210）。
+const CARD_W_BASE: f32 = 150.0;
+const CARD_H_BASE: f32 = 131.0;
+const SPACING_BASE: f32 = 174.0;
 const ROPE_TOP: f32 = 10.0;
 const EDGE_PAD: f32 = 24.0;
-const CARD_H: f32 = 131.0;
-const HIDE_OFFSET: f32 = -222.0;
+const SAG_MAX: f32 = 30.0;
+/// 卡片底边之下预留给提示条 / 角标的高度（210 - 131）
+const HINT_SLOT: f32 = 79.0;
+
+/// 卡片缩放百分比（70~130）。用原子而不是读 App：
+/// 绘制、命中、布局都在拿不到 `&mut App` 的地方，读全局最省事也最不容易漏。
+static CARD_SCALE_PCT: AtomicU32 = AtomicU32::new(100);
+
+fn card_scale() -> f32 {
+    CARD_SCALE_PCT.load(Ordering::Relaxed) as f32 / 100.0
+}
+fn set_card_scale(pct: i64) {
+    CARD_SCALE_PCT.store(pct.clamp(70, 130) as u32, Ordering::Relaxed);
+}
+fn card_w() -> f32 {
+    CARD_W_BASE * card_scale()
+}
+fn card_h() -> f32 {
+    CARD_H_BASE * card_scale()
+}
+fn spacing() -> f32 {
+    SPACING_BASE * card_scale()
+}
+fn panel_h() -> f32 {
+    card_h() + HINT_SLOT
+}
+fn hint_y() -> f32 {
+    panel_h() - 27.0
+}
+fn hide_offset() -> f32 {
+    -(panel_h() + 12.0)
+}
+/// 绳子挂点到卡片顶边的距离（衣夹伸出的部分），随卡片缩放
+fn card_top_offset() -> f32 {
+    12.0 * card_scale()
+}
+
 const REVEAL_DELAY_MS: i64 = 250;
 const HIDE_DELAY_MS: i64 = 300;
 const PEEK_MS: i64 = 2500;
@@ -82,7 +121,7 @@ const HINT_FONT: f32 = 12.5;
 const HINT_INK: u32 = 0xFF_3A2E22;  // ARGB：不透明深棕
 const HINT_BG: u32 = 0xE6_FCFAF5;   // ARGB：90% 不透明近白胶囊
 const HINT_X: f32 = 18.0;           // 文字起点；胶囊左缘 = 18 - HINT_PAD_X = 8px
-const HINT_Y: f32 = PANEL_H - 27.0; // 胶囊 183..207，面板底 210 留 3px
+// 纵向位置由面板高度推导（见 hint_y()）：缩放 100% 时正好是 210-27=183
 const HINT_H: f32 = 24.0;
 const HINT_PAD_X: f32 = 10.0;
 
@@ -116,10 +155,13 @@ const ID_ANIM: u16 = 9;
 /// 子菜单动态 id：100 + 张数、200 + 风档，避开固定项占用的 1~99
 const ID_MAX_BASE: u16 = 100;
 const ID_WIND_BASE: u16 = 200;
+const ID_SCALE_BASE: u16 = 300;
 /// 托盘里可选的相片张数（还要再受屏宽能放下多少张的限制）
 const MAX_PEG_CHOICES: [i64; 5] = [6, 8, 10, 12, 15];
 /// 微风档位：(值, 菜单文案)
 const WIND_CHOICES: [(i64, &str); 3] = [(0, "关（画面完全静止）"), (1, "轻"), (2, "标准")];
+/// 相片大小（百分比）。只缩放卡片本身与面板高度，边距不动。
+const SCALE_CHOICES: [(i64, &str); 3] = [(85, "小"), (100, "中（默认）"), (115, "大")];
 
 /// 真机验收专用：让注入器能干净地结束 GUI（不改变正常退出路径）
 const WM_APP_QUIT: u32 = WM_APP + 2;
@@ -384,9 +426,9 @@ fn write_state(a: &App) {
         let (sx, sy, bx, by) = match d {
             Some(d) => (
                 d.x + (p.x * d.sf) as i32,
-                d.y + ((p.ropey + 12.0 + CARD_H / 2.0 + a.offset) * d.sf) as i32,
+                d.y + ((p.ropey + card_top_offset() + card_h() / 2.0 + a.offset) * d.sf) as i32,
                 d.x + ((p.x + 75.0) * d.sf) as i32,
-                d.y + ((p.ropey + 12.0 + a.offset) * d.sf) as i32,
+                d.y + ((p.ropey + card_top_offset() + a.offset) * d.sf) as i32,
             ),
             None => (0, 0, 0, 0),
         };
@@ -407,7 +449,7 @@ impl App {
     }
 
     fn visible_count(&self, w: f32) -> usize {
-        let fit = ((w - EDGE_PAD * 2.0) / SPACING).floor().max(3.0) as usize;
+        let fit = ((w - EDGE_PAD * 2.0) / spacing()).floor().max(3.0) as usize;
         self.items.len().min(self.cfg.max_pegs.max(0) as usize).min(fit)
     }
 
@@ -415,7 +457,7 @@ impl App {
         let n = self.visible_count(w);
         let start = self.items.len().saturating_sub(n);
         let spacing = if n > 1 {
-            SPACING.min((w - EDGE_PAD * 2.0 - CARD_W) / (n as f32 - 1.0))
+            spacing().min((w - EDGE_PAD * 2.0 - card_w()) / (n as f32 - 1.0))
         } else {
             0.0
         };
@@ -441,7 +483,11 @@ impl App {
                 continue;
             }
             let src = gdi::load_image(file);
-            let thumb = gdi::make_thumb(src, 136, 104);
+            // 按物理像素生成：150% 缩放下 136px 的图会被放大到 204px，相片发虚
+            let sf = self.displays.first().map(|d| d.sf).unwrap_or(1.0);
+            let tw_px = (136.0 * card_scale() * sf).round().max(1.0) as i32;
+            let th_px = (104.0 * card_scale() * sf).round().max(1.0) as i32;
+            let thumb = gdi::make_thumb(src, tw_px, th_px);
             let (tw, th) = if thumb.is_null() {
                 (0, 0)
             } else {
@@ -499,7 +545,7 @@ impl App {
         self.peek_until = if peek { now() + PEEK_MS } else { 0 };
         // 动画可关（config 的 anim）：关掉时直接到位，省掉 420ms 的过冲摆动
         if self.cfg.anim {
-            self.start_anim(HIDE_OFFSET.max(self.offset), 0.0, 420);
+            self.start_anim(hide_offset().max(self.offset), 0.0, 420);
         } else {
             self.offset = 0.0;
             self.animating = false;
@@ -520,9 +566,9 @@ impl App {
         self.peek_until = 0;
         self.menu_open = false;
         if self.cfg.anim {
-            self.start_anim(self.offset, HIDE_OFFSET, 220);
+            self.start_anim(self.offset, hide_offset(), 220);
         } else {
-            self.offset = HIDE_OFFSET;
+            self.offset = hide_offset();
             self.animating = false;
         }
         self.dirty = true;
@@ -650,9 +696,9 @@ impl App {
             return Some(i);
         }
         for (i, p) in self.pegs.iter().enumerate() {
-            let left = p.x - CARD_W / 2.0 - 2.0;
-            let top = p.ropey + 12.0 - 2.0;
-            if lx >= left && lx <= left + CARD_W + 4.0 && ly >= top && ly <= top + CARD_H + 4.0 {
+            let left = p.x - card_w() / 2.0 - 2.0;
+            let top = p.ropey + card_top_offset() - 2.0;
+            if lx >= left && lx <= left + card_w() + 4.0 && ly >= top && ly <= top + card_h() + 4.0 {
                 return Some(i);
             }
         }
@@ -661,11 +707,12 @@ impl App {
 
     /// 局部坐标下命中的 ✕ 热区（不含 menu_open 等前置条件，供 cursor_hits 与
     /// 窗口过程的点击判定共用，避免两套坐标判定漂移）。
-    /// 热区中心 = 卡片右上角：x = cx + CARD_W/2，y = 卡片顶（ropey + 12，与绘制同源）。
+    /// 热区中心 = 卡片右上角：x = cx + card_w()/2，y = 卡片顶（ropey + 12，与绘制同源）。
     fn xbtn_at(&self, lx: f32, ly: f32) -> Option<usize> {
+        let hit = xbtn_hit_size();
         self.pegs.iter().position(|p| {
             let (left, top) = xbtn_hit_rect(p.x, p.ropey);
-            lx >= left && lx <= left + XBTN_HIT && ly >= top && ly <= top + XBTN_HIT
+            lx >= left && lx <= left + hit && ly >= top && ly <= top + hit
         })
     }
 
@@ -715,7 +762,7 @@ fn render_all() {
 
 fn render_one(idx: usize) {
     let a = app();
-    if !a.shown && a.offset <= HIDE_OFFSET + 0.5 {
+    if !a.shown && a.offset <= hide_offset() + 0.5 {
         let hwnd = a.displays[idx].hwnd;
         unsafe { ShowWindow(hwnd, SW_HIDE) };
         return;
@@ -750,6 +797,11 @@ fn render_one(idx: usize) {
         .map(|p| (p.x, p.ropey, p.tilt, p.a, p.v, p.tw, p.th, p.thumb, p.hover, p.falling, (now() - p.arrived_at) as f32, p.id == press_id))
         .collect();
     let shown = a.shown;
+    // 卡片几何：所有尺寸都从缩放系数来，换档位不用碰绘制代码
+    let s = card_scale();
+    let cw = card_w();
+    let ch = card_h();
+    let top_gap = card_top_offset();
     for (x, ropey, tilt, ang, _v, tw, th, thumb, hover, falling, age, pressed) in pegs {
         let state = canvas.save();
         let drop = if falling { (age / 300.0).min(1.0) * 130.0 } else { 0.0 };
@@ -764,39 +816,58 @@ fn render_one(idx: usize) {
         let cx = x as i32;
         let cy = ropey as i32;
         // 衣夹
-        canvas.round_rect(cx - 6, cy - 11, 12, 26, 4, 0xFF_C99A66);
-        canvas.fill_rect(cx - 4, cy - 11, 3, 26, 0xFF_E3B981);
-        canvas.fill_rect(cx - 8, cy - 5, 16, 7, 0xFF_8A6B4A);
-        canvas.line(cx, cy + 3, cx, cy + 15, 0xA6_462D14, 1.6);
+        let clip_w = (12.0 * s) as i32;
+        let clip_h = (26.0 * s) as i32;
+        let clip_x = cx - clip_w / 2;
+        let clip_y = (cy as f32 - 11.0 * s) as i32;
+        canvas.round_rect(clip_x, clip_y, clip_w, clip_h, (4.0 * s) as i32, 0xFF_C99A66);
+        canvas.fill_rect(clip_x + (2.0 * s) as i32, clip_y, ((3.0 * s) as i32).max(1), clip_h, 0xFF_E3B981);
+        canvas.fill_rect(cx - (8.0 * s) as i32, (cy as f32 - 5.0 * s) as i32,
+                         (16.0 * s) as i32, ((7.0 * s) as i32).max(1), 0xFF_8A6B4A);
+        canvas.line(cx, cy + (3.0 * s) as i32, cx, cy + (15.0 * s) as i32, 0xA6_462D14, 1.6 * s);
         // 相框阴影：两层近似柔和投影（原为三层同色叠加，白底实测峰值与拖尾见文件头常量注释）
-        let top = cy + 12;
-        canvas.round_rect(cx - 75 + SHADOW_NEAR_DX, top + SHADOW_NEAR_DY, 150, 131, 9, SHADOW_NEAR);
-        canvas.round_rect(cx - 75 + SHADOW_FAR_DX, top + SHADOW_FAR_DY, 150, 131, 9, SHADOW_FAR);
+        let top = cy + top_gap as i32;
+        canvas.round_rect(cx - (cw / 2.0) as i32 + (SHADOW_NEAR_DX as f32 * s) as i32,
+                          top + (SHADOW_NEAR_DY as f32 * s) as i32,
+                          cw as i32, ch as i32, (9.0 * s) as i32, SHADOW_NEAR);
+        canvas.round_rect(cx - (cw / 2.0) as i32 + (SHADOW_FAR_DX as f32 * s) as i32,
+                          top + (SHADOW_FAR_DY as f32 * s) as i32,
+                          cw as i32, ch as i32, (9.0 * s) as i32, SHADOW_FAR);
         // 白边拍立得
-        canvas.round_rect(cx - 75, top, 150, 131, 9, 0xFF_FFFE_FB);
-        canvas.fill_rect(cx - 68, top + 20, 136, 100, 0xFF_F6F2E9);
-        // 照片（缩略图，保持比例居中）
+        canvas.round_rect(cx - (cw / 2.0) as i32, top, cw as i32, ch as i32, (9.0 * s) as i32, 0xFF_FFFE_FB);
+        canvas.fill_rect(cx - (68.0 * s) as i32, top + (20.0 * s) as i32,
+                         (136.0 * s) as i32, (100.0 * s) as i32, 0xFF_F6F2E9);
+        // 照片：源图是物理像素（见 layout 的 make_thumb），这里按逻辑框等比贴合。
+        // 原实现把 tw/th 当逻辑尺寸画，150% 缩放下 136px 的图被放大到 204px，相片发虚。
         if !thumb.is_null() && tw > 0 && th > 0 {
-            let pw2 = tw as f32;
-            let ph2 = th as f32;
-            let px = (x - pw2 / 2.0) as i32;
-            let py = (top as f32 + 7.0 + (104.0 - ph2) / 2.0) as i32;
-            canvas.image(thumb, px, py, tw, th);
+            let (sw, sh) = (tw as f32, th as f32);
+            let box_w = 136.0 * s;
+            let box_h = 104.0 * s;
+            let k = (box_w / sw).min(box_h / sh);
+            let (dw, dh) = (sw * k, sh * k);
+            let px = x - dw / 2.0;
+            let py = top as f32 + 7.0 * s + (box_h - dh) / 2.0;
+            canvas.image(thumb, px as i32, py as i32, dw as i32, dh as i32);
         }
         // 玻璃斜光
-        canvas.fill_rect(cx - 68, top + 7, 136, 12, 0x24_FFFFFF);
+        canvas.fill_rect(cx - (68.0 * s) as i32, top + (7.0 * s) as i32,
+                         (136.0 * s) as i32, (12.0 * s) as i32, 0x24_FFFFFF);
         // hover / 按下：卡片微放大用外框近似；✕ 按钮
         // 按下时外框更亮一档 —— 复制要等双击窗过去（默认 ~500ms），
         // 这圈高亮是"点到了"的即时反馈，不然会以为没反应。
         if (hover || pressed) && shown {
             let ring = if pressed { 0x3C_FFFFFF } else { 0x22_FFFFFF };
-            canvas.round_rect(cx - 76, top - 1, 152, 133, 10, ring);
-            canvas.fill_rect(cx - 68 + 136 - 12, top + 7, 26, 4, 0x14_FFFFFF);
-            // ✕：20×20 圆角贴片，中心落在卡片右上角；命中热区 30×30（XBTN_HIT）
-            let bx = (cx as f32 + CARD_W / 2.0 - XBTN_SIZE / 2.0) as i32;
-            let by = (top as f32 - XBTN_SIZE / 2.0) as i32;
-            canvas.round_rect(bx, by, XBTN_SIZE as i32, XBTN_SIZE as i32, XBTN_R as i32, 0xE8_28221A);
-            canvas.text("✕", bx as f32, by as f32, XBTN_SIZE, XBTN_SIZE, 12.0, 0xFF_F4EFE6, true);
+            canvas.round_rect(cx - (cw / 2.0) as i32 - 1, top - 1,
+                              cw as i32 + 2, ch as i32 + 2, (10.0 * s) as i32, ring);
+            canvas.fill_rect(cx - (68.0 * s) as i32 + (136.0 * s) as i32 - (12.0 * s) as i32,
+                             top + (7.0 * s) as i32,
+                             (26.0 * s) as i32, ((4.0 * s) as i32).max(1), 0x14_FFFFFF);
+            // ✕：圆角贴片，中心落在卡片右上角；命中热区见 xbtn_hit_size()
+            let bs = xbtn_size();
+            let bx = (cx as f32 + cw / 2.0 - bs / 2.0) as i32;
+            let by = (top as f32 - bs / 2.0) as i32;
+            canvas.round_rect(bx, by, bs as i32, bs as i32, xbtn_radius() as i32, 0xE8_28221A);
+            canvas.text("✕", bx as f32, by as f32, bs, bs, 12.0 * s, 0xFF_F4EFE6, true);
         }
         canvas.restore(state);
     }
@@ -813,17 +884,18 @@ fn render_one(idx: usize) {
     let hint_tw = hint_text_width();
     let hint_bg_x = HINT_X - HINT_PAD_X;
     let hint_bg_w = hint_tw + 2.0 * HINT_PAD_X;
-    // 展开回弹（offset>0）时把贴底元素钉住，否则会被 210px 窗口下沿裁掉
-    let hint_y = bottom_anchored_y(HINT_Y, offset);
+    // 展开回弹（offset>0）时把贴底元素钉住，否则会被窗口下沿裁掉。
+    // 纵向位置随面板高度走（缩放档位会改面板高度），见 hint_y()。
+    let hy = bottom_anchored_y(hint_y(), offset);
     if a.cfg.show_hint {
         if HINT_BG != 0 {
             canvas.round_rect(
-                hint_bg_x as i32, hint_y as i32, hint_bg_w as i32, HINT_H as i32,
+                hint_bg_x as i32, hy as i32, hint_bg_w as i32, HINT_H as i32,
                 (HINT_H / 2.0) as i32, HINT_BG,
             );
         }
         // w 多给 8px 余量：GDI+ 在矩形恰好等宽时可能把最后一个字折到第二行
-        canvas.text(HINT_TEXT, HINT_X, hint_y, hint_tw + 8.0, HINT_H, HINT_FONT, HINT_INK, false);
+        canvas.text(HINT_TEXT, HINT_X, hy, hint_tw + 8.0, HINT_H, HINT_FONT, HINT_INK, false);
     }
     // 超出上限的相片没有挂出来：右下角给个计数（与提示条同一排、同样被钉住）。
     let hidden = a.items.len().saturating_sub(a.pegs.len());
@@ -833,16 +905,16 @@ fn render_one(idx: usize) {
         let bw = tw + 2.0 * HINT_PAD_X;
         let bx = badge_x(lw, bw, hint_bg_x + hint_bg_w);
         canvas.round_rect(
-            bx as i32, hint_y as i32, bw as i32, HINT_H as i32,
+            bx as i32, hy as i32, bw as i32, HINT_H as i32,
             (HINT_H / 2.0) as i32, BADGE_BG,
         );
-        canvas.text(&label, bx + HINT_PAD_X, hint_y, tw + 8.0, HINT_H, HINT_FONT, BADGE_INK, false);
+        canvas.text(&label, bx + HINT_PAD_X, hy, tw + 8.0, HINT_H, HINT_FONT, BADGE_INK, false);
     }
     if a.menu_open {
         draw_menu(canvas, a.menu_x, bottom_anchored_y(a.menu_y, offset), lw);
     }
     if now() < a.toast_until && !a.toast.is_empty() {
-        let ty = bottom_anchored_y(PANEL_H - 34.0, offset);
+        let ty = bottom_anchored_y(panel_h() - 34.0, offset);
         let tw = a.toast.chars().count() as f32 * 12.0 + 28.0;
         canvas.round_rect((lw / 2.0 - tw / 2.0) as i32, ty as i32, tw as i32, 24, 12, 0xD9_201C16);
         canvas.text(&a.toast, lw / 2.0 - tw / 2.0, ty, tw, 24.0, 12.0, 0xFF_F7F3EA, true);
@@ -876,7 +948,7 @@ fn render_one(idx: usize) {
 
 fn draw_menu(c: &gdi::Canvas, mx: f32, my: f32, lw: f32) {
     let x = mx.min(lw - MENU_W - 6.0);
-    let y = my.min(PANEL_H - menu_height() - 6.0);
+    let y = my.min(panel_h() - menu_height() - 6.0);
     c.round_rect(x as i32, y as i32, MENU_W as i32, menu_height() as i32, 10, 0xDB_24201A);
     let mut yy = y + MENU_PAD;
     for (i, label) in MENU_ITEMS.iter().enumerate() {
@@ -1247,6 +1319,17 @@ fn tray_menu() -> isize {
         let t = wide("弹出 / 收起动画");
         AppendMenuW(m, f_anim, ID_ANIM as usize, t.as_ptr());
 
+        // 相片大小：切换会重建窗口（面板高度变了）并重做缩略图
+        let sub_scale = CreatePopupMenu();
+        for (i, (pct, label)) in SCALE_CHOICES.iter().enumerate() {
+            let (pct, label) = (*pct, *label);
+            let f = if a.cfg.card_scale == pct { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let t = wide(&format!("{}  {}%", label, pct));
+            AppendMenuW(sub_scale, f, ID_SCALE_BASE as usize + i, t.as_ptr());
+        }
+        let t = wide(&format!("相片大小（当前 {}%）", a.cfg.card_scale));
+        AppendMenuW(m, MF_POPUP, sub_scale as usize, t.as_ptr());
+
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
         let f1 = if a.cfg.take_over { MF_STRING | MF_CHECKED } else { MF_STRING };
         let t = wide("接管截图文件夹(新截图移入收件箱)");
@@ -1398,7 +1481,7 @@ fn rebuild_displays(class: *const u16, instance: isize) {
     let sf = if dpi > 96 { dpi as f32 / 96.0 } else { 1.0 };
     let title = wide("图墙");
     for (x, y, w, _h) in rects {
-        let ph = (PANEL_H * sf) as i32;
+        let ph = (panel_h() * sf) as i32;
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
@@ -1419,6 +1502,22 @@ fn rebuild_displays(class: *const u16, instance: isize) {
     }
     let lw = a.displays.first().map(|d| d.w as f32 / d.sf).unwrap_or(1920.0);
     a.layout(lw);
+}
+
+/// 重建所有显示器窗口。DPI/显示器变化、相片大小档位切换都走这里。
+/// 新窗口默认带 WS_EX_TRANSPARENT，若当前正在接管鼠标要重新摘掉，
+/// 而 set_capture 在同一状态下是空操作，所以先把状态位清掉再调。
+fn rebuild_windows() {
+    let cls = wide("PicLineWindow");
+    let inst = unsafe { GetModuleHandleW(std::ptr::null()) };
+    let a = app();
+    let cap = a.capturing;
+    a.capturing = false;
+    rebuild_displays(cls.as_ptr(), inst);
+    if cap {
+        a.set_capture(true);
+    }
+    a.dirty = true;
 }
 
 // ---------------- 捕获管线 tick ----------------
@@ -1898,16 +1997,18 @@ extern "system" fn wnd_proc(hwnd: isize, msg: u32, wp: usize, lp: isize) -> isiz
             return 0;
         }
         WM_DISPLAYCHANGE => {
-            let cls = wide("PicLineWindow");
-            let inst = unsafe { GetModuleHandleW(std::ptr::null()) };
-            rebuild_displays(cls.as_ptr(), inst);
+            rebuild_windows();
             // 窗口/表面全部重建（新表面是纯透明），必须立刻重绘一次；
             // 以前靠 hover/capturing 的每帧强制重绘兜底，改成 dirty 后要显式请求。
             a.dirty = true;
             return 0;
         }
         WM_DESTROY => {
-            unsafe { PostQuitMessage(0) };
+            // 只有控制器窗口被销毁才退出。显示器窗口在 rebuild_displays()（切档位 / 换屏）
+            // 里会被主动 DestroyWindow，若不分青红皂白就 PostQuit，切档位会直接把程序送走。
+            if hwnd == a.controller {
+                unsafe { PostQuitMessage(0) };
+            }
             return 0;
         }
         WM_APP_TRAY => {
@@ -2052,7 +2153,7 @@ extern "system" fn wnd_proc(hwnd: isize, msg: u32, wp: usize, lp: isize) -> isiz
                 // 不钳制时，在相片偏下位置右键会让菜单下半截落到 210px 窗口之外。
                 let (lw, lh) = a.displays.iter().find(|d| d.hwnd == hwnd)
                     .map(|d| (d.w as f32 / d.sf, d.h as f32 / d.sf))
-                    .unwrap_or((1920.0, PANEL_H));
+                    .unwrap_or((1920.0, panel_h()));
                 a.menu_id = id;
                 a.menu_x = lx.min(lw - MENU_W - 6.0).max(0.0);
                 a.menu_y = (ly - a.offset).min(lh - menu_height() - 6.0).max(0.0);
@@ -2080,11 +2181,24 @@ fn local_from(hwnd: isize, x: i32, y: i32) -> (f32, f32) {
     (x as f32 / sf, y as f32 / sf)
 }
 
+/// ✕ 贴片视觉边长（随卡片缩放）
+fn xbtn_size() -> f32 {
+    XBTN_SIZE * card_scale()
+}
+fn xbtn_radius() -> f32 {
+    XBTN_R * card_scale()
+}
+/// ✕ 命中边长：随卡片缩放，但保底 28px（Windows 建议的鼠标最小命中区约 24px，
+/// 缩到 85% 档时 30×0.85=25.5 已经偏小，压到 28 更稳）。
+fn xbtn_hit_size() -> f32 {
+    (XBTN_HIT * card_scale()).max(28.0)
+}
+
 /// ✕ 热区左上角（局部坐标）。中心与卡片右上角重合：
-/// x = peg.x + CARD_W/2，y = 卡片顶 = ropey + 12（与 render_one 的 `top` 同源）。
+/// x = peg.x + card_w()/2，y = 卡片顶 = ropey + 12（与 render_one 的 `top` 同源）。
 fn xbtn_hit_rect(peg_x: f32, ropey: f32) -> (f32, f32) {
-    let half = XBTN_HIT / 2.0;
-    (peg_x + CARD_W / 2.0 - half, ropey + 12.0 - half)
+    let half = xbtn_hit_size() / 2.0;
+    (peg_x + card_w() / 2.0 - half, ropey + card_top_offset() - half)
 }
 
 fn hit_xbtn(px: i32, py: i32) -> Option<usize> {
@@ -2177,6 +2291,18 @@ fn handle_command(id: u16) {
             persist_cfg(a);
             a.rescan();
             trace::ev("max_pegs", &a.cfg.max_pegs.to_string());
+        }
+        id if (ID_SCALE_BASE..ID_SCALE_BASE + SCALE_CHOICES.len() as u16).contains(&id) => {
+            let pct = SCALE_CHOICES[(id - ID_SCALE_BASE) as usize].0;
+            a.cfg.card_scale = pct;
+            set_card_scale(pct);
+            persist_cfg(a);
+            // 面板高度和缩略图尺寸都跟着变：清掉旧缩略图 → 重建窗口 → 重排
+            a.pegs.clear();
+            rebuild_windows();
+            a.rescan();
+            a.dirty = true;
+            trace::ev("card_scale", &pct.to_string());
         }
         id if (ID_WIND_BASE..ID_WIND_BASE + 100).contains(&id) => {
             a.cfg.wind = (id - ID_WIND_BASE) as i64;
@@ -2272,6 +2398,9 @@ pub fn run(opts: GuiOptions) {
         )
     };
 
+    // 先应用相片大小档位：面板高度、缩略图尺寸都由它决定，
+    // 必须赶在 App 初始化（offset 用 hide_offset()）和重建窗口之前
+    set_card_scale(cfg2.card_scale);
     let cfg_sig_init = cfg2.to_json();
     unsafe {
         APP = Some(App {
@@ -2289,9 +2418,9 @@ pub fn run(opts: GuiOptions) {
             tracker: MemTracker::default(),
             shown: false,
             pinned: false,
-            offset: HIDE_OFFSET,
-            anim_from: HIDE_OFFSET,
-            anim_to: HIDE_OFFSET,
+            offset: hide_offset(),
+            anim_from: hide_offset(),
+            anim_to: hide_offset(),
             anim_start: t0,
             anim_ms: 1,
             animating: false,
@@ -2388,13 +2517,26 @@ mod tests {
         assert_eq!(super::menu_height(), 10.0 + 9.0 + 156.0);
     }
 
+    /// 几何类测试要串行（缩放是全局原子），并且每个档位都得过一遍。
+    fn with_scales(f: impl Fn(f32)) {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for pct in [85i64, 100, 115] {
+            super::set_card_scale(pct);
+            f(super::card_scale());
+        }
+        super::set_card_scale(100);
+    }
+
     #[test]
     fn hint_capsule_fits_text_and_panel() {
         let w = super::hint_text_width();
         let capsule = w + 2.0 * super::HINT_PAD_X;
         assert!(w > 250.0, "提示文案宽度估算异常: {}", w);
         assert!(capsule < 460.0, "胶囊 {}px 超出底部可用区域会压到别处", capsule);
-        assert!(super::HINT_Y + super::HINT_H <= super::PANEL_H, "胶囊底部越出面板");
+        with_scales(|_s| {
+            assert!(super::hint_y() + super::HINT_H <= super::panel_h(), "胶囊底部越出面板");
+        });
         assert!((super::HINT_INK >> 24) == 0xFF, "提示文字必须不透明，否则又会被壁纸吃掉");
     }
 
@@ -2427,36 +2569,44 @@ mod tests {
 
     #[test]
     fn xbtn_hit_area_covers_button_and_stays_clear_of_neighbor() {
-        // 卡片中心 x=0、绳点 ropey=10 ⇒ 卡片右上角 (75, 22)
-        let (l, t) = super::xbtn_hit_rect(0.0, 10.0);
-        let vx = 75.0 - super::XBTN_SIZE / 2.0;
-        let vy = 22.0 - super::XBTN_SIZE / 2.0;
-        assert!(l <= vx && l + super::XBTN_HIT >= vx + super::XBTN_SIZE,
-                "热区水平方向没盖住可见按钮");
-        assert!(t <= vy && t + super::XBTN_HIT >= vy + super::XBTN_SIZE,
-                "热区竖直方向没盖住可见按钮");
-        // 相邻卡片右移 SPACING，其 cursor_hits 左缘内缩 2px
-        let neighbor_left = super::SPACING - super::CARD_W / 2.0 - 2.0;
-        assert!(l + super::XBTN_HIT < neighbor_left,
-                "✕ 热区右缘 {} 侵入相邻卡片 {}", l + super::XBTN_HIT, neighbor_left);
-        // 旧版命中只有 18×18 且一半在卡片外，实际可点 11×11；热区必须明显更大
-        assert!(super::XBTN_HIT > 18.0 && super::XBTN_HIT >= super::XBTN_SIZE);
+        with_scales(|s| {
+            // 卡片中心 x=0、绳点 ropey=10 ⇒ 卡片右上角 (card_w/2, 10+卡顶偏移)
+            let (l, t) = super::xbtn_hit_rect(0.0, 10.0);
+            let size = super::xbtn_size();
+            let hit = super::xbtn_hit_size();
+            let vx = super::card_w() / 2.0 - size / 2.0;
+            let vy = 10.0 + super::card_top_offset() - size / 2.0;
+            assert!(l <= vx && l + hit >= vx + size, "scale={} 热区水平没盖住按钮", s);
+            assert!(t <= vy && t + hit >= vy + size, "scale={} 热区竖直没盖住按钮", s);
+            // 相邻卡片右移 spacing，其 cursor_hits 左缘内缩 2px
+            let neighbor_left = super::spacing() - super::card_w() / 2.0 - 2.0;
+            assert!(l + hit < neighbor_left,
+                    "scale={} ✕ 热区右缘 {} 侵入相邻卡片 {}", s, l + hit, neighbor_left);
+            // 旧版命中只有 18×18 且一半在卡片外；热区必须明显更大，且小档位不低于 28px
+            assert!(hit >= 28.0 && hit > size, "scale={} 热区 {} 太小", s, hit);
+        });
     }
 
     #[test]
     fn bottom_elements_survive_reveal_overshoot() {
-        // easeOutBack 峰值 e=1.1 ⇒ offset = -222 + 222*1.1 = +22.2
-        let peak = (-super::HIDE_OFFSET) * 0.1;
-        assert!((peak - 22.2).abs() < 0.01, "过冲峰值算错了: {}", peak);
-        for &off in &[0.0f32, 5.0, peak] {
-            let screen_y = super::bottom_anchored_y(super::HINT_Y, off) + off;
-            assert!((screen_y - super::HINT_Y).abs() < 1e-3,
-                    "offset={} 时胶囊被顶到 {}（应钉在 {}）", off, screen_y, super::HINT_Y);
-            assert!(screen_y + super::HINT_H <= super::PANEL_H,
-                    "offset={} 时胶囊下沿越出 {}px 窗口", off, super::PANEL_H);
-        }
-        // 收起（offset<0）不补偿，照常跟随面板向上滑出
-        assert!((super::bottom_anchored_y(super::HINT_Y, -100.0) - super::HINT_Y).abs() < 1e-3);
+        with_scales(|s| {
+            // easeOutBack 峰值 e=1.1 ⇒ offset = -hide + |hide|*1.1
+            let peak = (-super::hide_offset()) * 0.1;
+            if (s - 1.0).abs() < 1e-6 {
+                assert!((peak - 22.2).abs() < 0.01, "基准档过冲峰值算错了: {}", peak);
+            }
+            for &off in &[0.0f32, 5.0, peak] {
+                let hy = super::hint_y();
+                let screen_y = super::bottom_anchored_y(hy, off) + off;
+                assert!((screen_y - hy).abs() < 1e-3,
+                        "scale={} offset={} 时胶囊被顶到 {}（应钉在 {}）", s, off, screen_y, hy);
+                assert!(screen_y + super::HINT_H <= super::panel_h(),
+                        "scale={} offset={} 胶囊下沿越出 {}px 窗口", s, off, super::panel_h());
+            }
+            // 收起（offset<0）不补偿，照常跟随面板向上滑出
+            let hy = super::hint_y();
+            assert!((super::bottom_anchored_y(hy, -100.0) - hy).abs() < 1e-3);
+        });
     }
 
     #[test]

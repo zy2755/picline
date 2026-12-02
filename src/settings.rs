@@ -23,6 +23,8 @@ pub struct Settings {
     pub wind: i64,
     /// 弹出 / 收起动画（false 时瞬间到位，给晕动敏感或追求极快的人）
     pub anim: bool,
+    /// 相片大小缩放百分比（70~130，100=基准 150×131）
+    pub card_scale: i64,
     pub take_over: bool,
     pub clipboard_watch: bool,
     pub max_pegs: i64,
@@ -38,6 +40,7 @@ impl Default for Settings {
             show_hint: true,
             wind: 2,
             anim: true,
+            card_scale: 100,
             take_over: true,
             clipboard_watch: true,
             max_pegs: 10,
@@ -221,6 +224,11 @@ impl Settings {
                     }
                 }
                 "anim" => s.anim = raw == "true",
+                "cardScale" => {
+                    if let Ok(n) = raw.parse::<i64>() {
+                        s.card_scale = n.clamp(70, 130);
+                    }
+                }
                 "takeOver" => s.take_over = raw == "true",
                 "clipboardWatch" => s.clipboard_watch = raw == "true",
                 "maxPegs" => {
@@ -242,6 +250,7 @@ impl Settings {
             ("showHint".into(), self.show_hint.to_string()),
             ("wind".into(), self.wind.to_string()),
             ("anim".into(), self.anim.to_string()),
+            ("cardScale".into(), self.card_scale.to_string()),
             ("takeOver".into(), self.take_over.to_string()),
             ("clipboardWatch".into(), self.clipboard_watch.to_string()),
             ("maxPegs".into(), self.max_pegs.to_string()),
@@ -318,6 +327,19 @@ mod tests {
     }
 
     #[test]
+    fn card_scale_is_clamped_and_round_trips() {
+        assert_eq!(Settings::default().card_scale, 100);
+        // 缺键 → 默认 100；越界夹紧
+        assert_eq!(Settings::parse("{}").card_scale, 100);
+        assert_eq!(Settings::parse(r#"{"cardScale":40}"#).card_scale, 70);
+        assert_eq!(Settings::parse(r#"{"cardScale":999}"#).card_scale, 130);
+        let s = Settings::parse(r#"{"cardScale":115}"#);
+        assert_eq!(s.card_scale, 115);
+        assert!(s.to_json().contains("\"cardScale\": 115"));
+        assert_eq!(Settings::parse(&s.to_json()).card_scale, 115);
+    }
+
+    #[test]
     fn wind_and_anim_are_clamped_and_round_trip() {
         // 缺键 -> 默认：风开在标准档、动画开
         let d = Settings::parse(r#"{"maxPegs":10}"#);
@@ -376,7 +398,7 @@ mod tests {
     fn formatting_matches_json_stringify_indent_2() {
         assert_eq!(
             Settings::default().to_json(),
-            "{\n  \"showLine\": true,\n  \"showHint\": true,\n  \"wind\": 2,\n  \"anim\": true,\n  \"takeOver\": true,\n  \"clipboardWatch\": true,\n  \"maxPegs\": 10,\n  \"firstRunDone\": false\n}"
+            "{\n  \"showLine\": true,\n  \"showHint\": true,\n  \"wind\": 2,\n  \"anim\": true,\n  \"cardScale\": 100,\n  \"takeOver\": true,\n  \"clipboardWatch\": true,\n  \"maxPegs\": 10,\n  \"firstRunDone\": false\n}"
         );
     }
 }
