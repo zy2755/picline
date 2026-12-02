@@ -112,6 +112,12 @@ impl CaptureCore {
         ClipDecision::Accept
     }
 
+    /// 剪贴板导出失败（被别的程序占用 / 内容刚被换掉）时撤回「已见过」标记，
+    /// 否则这张图会被永久当成"处理过了"，白丢一次截图。
+    pub fn forget_clipboard_key(&mut self) {
+        self.last_clipboard_key = None;
+    }
+
     /// 等价 suppressCopy()：点"单击复制"后，别把刚写出去的图再挂一次
     pub fn suppress_copy(&mut self, key: &str, now: i64) {
         self.copied_keys.insert(key.to_string());

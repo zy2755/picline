@@ -266,9 +266,23 @@ impl Settings {
     }
 
     /// 等价 save(patch)：合并 -> 写回；写失败静默吞掉，返回值仍是合并后的配置
+    /// 原子写：先写同目录的 .tmp，再 rename 覆盖。
+    ///
+    /// 原来直接 `fs::write` 到 config.json —— 那是"截断 + 重写"，
+    /// 进程若在写到一半被杀，配置就变成半截甚至空文件，用户设置全丢。
+    /// 同分区 rename 是原子的：要么是旧内容，要么是新内容，不会出现中间态。
     pub fn save(dir: &Path, patch: &Settings) -> std::io::Result<()> {
         fs::create_dir_all(dir)?;
-        fs::write(dir.join("config.json"), patch.to_json())
+        let path = dir.join("config.json");
+        let tmp = dir.join("config.json.tmp");
+        fs::write(&tmp, patch.to_json())?;
+        match fs::rename(&tmp, &path) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                Err(e)
+            }
+        }
     }
 }
 

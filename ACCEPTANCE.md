@@ -890,3 +890,92 @@ portable 与 `target/release/picline-core.exe` 逐字节一致；已部署到
 落地页另有 JS 会自动跟随 `releases/latest`，静态值只是无 JS 时的兜底。
 
 `cargo test` 54/54、release 零警告。git tag `v0.1.3`，GitHub Release 附三件套 + `SHA256SUMS.txt`。
+
+#### 8.18 点击时机 / 剪贴板探测 / 配置落盘 / 阴影合批（2026-12-03）
+
+**1. 双击打开前不再抢着复制（用户反馈）**
+
+原来 `WM_LBUTTONUP` 里第一击**立刻** `do_copy`，只有第二击落在判定窗内才改成打开。
+两个后果：双击必然先在剪贴板里覆盖一次；而判定窗写死 **350ms**（比 Windows 默认
+500ms 还短），人手正常的"稍慢双击"会被判成两次单击 —— 用户看到的"慢一点就先复制再打开"。
+
+改法（`src/gui.rs` 的手势状态机）：
+
+- 单击先记 `pending_copy=(id, 到期时刻)`，**等判定窗过去、期间没有第二击**才真正 `do_copy`。
+- 同一张卡在窗内再次 `WM_LBUTTONDOWN` → 立刻撤销 pending（trace `cancel-pending`），
+  第二击抬起只 `shell_open`，**一次都不碰剪贴板**。
+- 长按（编辑）也撤销 pending，避免"长按前先复制"。
+- 判定窗改用 `win32::double_click_ms()` = `GetDoubleClickTime()`（夹 250~1000），
+  用户可在系统「鼠标 → 双击速度」里自己调。
+- 复制被推迟到 ~500ms 后，因此**按下瞬间给卡片外框加亮一档**（`press_id`）作为即时反馈，
+  否则会以为没反应。
+
+实测（隔离实例 + 合成鼠标消息 + 读 `CF_DIB` 是否在剪贴板）：
+
+| 场景 | 140ms 有 DIB | 890ms 有 DIB | trace |
+| --- | --- | --- | --- |
+| 单击 | **否**（不再立即复制） | **是** | `single-pending → single → copy:ok` |
+| 双击（≈180ms 间隔） | 否 | **否** | `single-pending → cancel-pending → double → shell_open` |
+| 慢双击（≈450ms 间隔） | 否 | **否** | 同上（旧版 350ms 窗会判成两次单击） |
+
+**2. 剪贴板轮询不再全量解码（性能）**
+
+`tick_clipboard` 每 800ms 调 `clipboard_snapshot()`，而它把整幅 DIB 逐像素搬进
+`png_rows`（2560×1600 → **12.3MB 分配 + 410 万次搬运**），99% 的时间只是为了算
+一个 24×24 指纹。剪贴板里放着一张图不动时，它就一直这么白搬。
+
+拆成两条路（`src/win32.rs`）：
+
+- `clipboard_probe()`：直接按 24×24 网格从 DIB 采样（576 次读取），零大缓冲；
+- `clipboard_export(&probe)`：**只有判定 Accept 之后**才构建全尺寸 PNG 行，
+  并复核指纹（这几毫秒里剪贴板被换掉就放弃，下次轮询再来）。
+  导出失败时 `core.forget_clipboard_key()` 撤回"已见过"，避免白丢一次截图。
+- `do_copy` 只需要指纹，也改用 probe（每次复制少解析一遍 12MB）。
+
+**A/B 实测**（同一 2560×1600 DIB 常驻剪贴板、`clipboardWatch=false` 排除一次性收录成本、
+固定 20s 取 `GetProcessTimes`）：
+
+| 版本 | 20s CPU | 折合每个 800ms 周期 |
+| --- | --- | --- |
+| 改造前（HEAD 源码单独构建） | 0.625 s | **25.00 ms** |
+| **改造后** | 0.109 s | **4.38 ms** |
+
+约省 **82%**，相当于常驻占用从 ~3.1% 单核降到 ~0.5%。
+
+**3. config.json 不再每 3.5 秒白写一次**
+
+原来 `tick()` 里无条件 `Settings::save`（常驻一天约 2.5 万次 `fs::write`），
+且 `save` 是"截断 + 重写"，写到一半被杀进程就是半截/空配置。
+
+- `Settings::save` 改为**原子替换**：先写 `config.json.tmp` 再 `rename`。
+- `tick` 只在 `cfg.to_json() != cfg_sig` 时才落盘；各处立即保存走 `persist_cfg()`
+  并同步 `cfg_sig`，不会重复写。
+- 实测：静置 8 秒 `config.json` 的 mtime 未变化，目录里没有残留 `.tmp`。
+
+**4. 卡片阴影 3 层 → 2 层**
+
+原来每张卡叠 3 层整卡大小（150×131）的抗锯齿圆角，三张卡一帧 9 次大填充。
+改为两层（偏移 3/6、alpha `0x18`/`0x12`），**白底实测与旧版几乎重合**：
+
+| y（物理） | 275 | 276 | 279 | 280 | 284 |
+| --- | --- | --- | --- | --- | --- |
+| 旧（3 层） | 224 | 218 | 223 | 236 | 250 |
+| 新（2 层） | 227 | 217 | 222 | 238 | 250 |
+
+峰值 218→217、拖尾长度一致，最大差 3/255（约 1.2%），肉眼不可辨。
+
+**工具/钩子（都是默认关闭、只影响测试）**
+
+- `TQ_INSTANCE=<后缀>` 给单实例互斥体加后缀，可在用户实例运行时起隔离实例做验收；
+- `TQ_NO_SHELL=1` 时 `shell_open`/`shell_edit` 只记 trace 不真的拉起程序
+  （验证"双击不复制"时不用在桌面上弹看图器）。
+  两个钩子靠环境变量，正常运行路径零开销。
+
+`cargo test` **56/56**（新增：轻量采样与全量解码指纹一致且通道序正确、双击窗在合理区间），
+release 零警告。
+
+**产物（SHA256）**：
+portable `3a76e68e60b2304c380665af4a1aac19a3bc507da06e73f979cc5d13c9ad1e8b`、
+setup `af648b6091c0f1795839760dc48fa729c4fcc6cf8a0c059e9b655a72d73df44a`、
+zip `f902c2be9dcfd7b3334c407e944fa1c5fdcd22b692894f8e45cd7190e3c87a4f`。
+已部署 `%LOCALAPPDATA%\Programs\图墙\picline-core.exe`（同哈希，旧 exe 备份在 `%TEMP%`）。

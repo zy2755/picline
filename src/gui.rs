@@ -38,7 +38,9 @@ const PEEK_MS: i64 = 2500;
 const BAND_H: f32 = 4.0;
 const HOLD_MS: i64 = 450;
 const DRAG_PX: f32 = 7.0;
-const DOUBLE_MS: i64 = 350;
+// 双击判定窗改用系统设置（win32::double_click_ms()，默认 500ms）。
+// 原来写死 350ms，比系统默认还短：正常速度的双击会被判成两次单击，
+// 表现为"先复制、再复制一次"，永远打不开图。
 const TOAST_MS: i64 = 1200;
 const CROSS_TTL: i64 = 10_000;
 
@@ -55,6 +57,17 @@ const FRAME_IDLE_MS: u32 = 60;
 // 两者配合才有"鼠标停在相片上 → 画面静止 → 彻底不重绘"的效果。
 const SPRING_C: f32 = 2.6;
 const SPRING_C_HOVER: f32 = 6.2;
+
+// 卡片投影：两层（近处稍深 + 远处更淡）模拟柔和阴影。
+// 原来是**三层**同样 8% 不透明的整卡圆角叠加，三张卡一帧就是 9 次 150×131 的
+// 抗锯齿路径填充。白底实测：三层峰值 218/255、拖尾约 7 逻辑像素；
+// 两层这两组值分别取 0x18 / 0x12、偏移 3 / 6，峰值≈215、拖尾相当（见 ACCEPTANCE 8.18）。
+const SHADOW_NEAR: u32 = 0x18_0F0C08;
+const SHADOW_FAR: u32 = 0x12_0F0C08;
+const SHADOW_NEAR_DX: i32 = 2;
+const SHADOW_NEAR_DY: i32 = 3;
+const SHADOW_FAR_DX: i32 = 4;
+const SHADOW_FAR_DY: i32 = 6;
 
 // ---- 左下角操作提示（可调外观，2026-11-08 加固可读性）----
 // 原版是 11px / alpha 0x80 的深棕字**直接画在透明分层窗口上**，底下就是用户壁纸：
@@ -193,6 +206,11 @@ struct Gesture {
     id: String,
     last_click_at: i64,
     last_click_id: String,
+    /// 单击已"记账"但还没真正复制：等双击判定窗过去、确认不是双击才落剪贴板。
+    /// (item id, 到期时刻) —— 原来按下即复制，导致双击打开前必然先复制一遍。
+    pending_copy: Option<(String, i64)>,
+    /// 当前按住的卡片 id（画视觉反馈用），松手即清
+    press_id: String,
 }
 
 struct App {
@@ -245,6 +263,9 @@ struct App {
     fps_frames: u32,
     fps_since: i64,
     last_items_sig: String,
+    /// 上次落盘时的配置 JSON。tick 里比对它决定要不要写 ——
+    /// 原来每 3.5 秒无条件写一次（约 2.5 万次/天），全是无谓写盘。
+    cfg_sig: String,
     probe_out: Option<PathBuf>,
     probe_start: std::time::Instant,
     first_run_show_at: i64,
@@ -722,13 +743,14 @@ fn render_one(idx: usize) {
     canvas.quad(0, (ROPE_TOP + 1.6) as i32, (lw / 2.0) as i32, (ROPE_TOP + 1.6 + 2.0 * sag) as i32, lw as i32, (ROPE_TOP + 1.6) as i32, 0x48_FFF_CF4, 1.1);
     canvas.quad(0, ROPE_TOP as i32, (lw / 2.0) as i32, (ROPE_TOP + 2.0 * sag) as i32, lw as i32, ROPE_TOP as i32, 0xFF_3E342A, 2.4);
 
-    let pegs: Vec<(f32, f32, f32, f32, f32, i32, i32, *mut c_void, bool, bool, f32)> = a
+    let press_id = a.gesture.press_id.clone();
+    let pegs: Vec<(f32, f32, f32, f32, f32, i32, i32, *mut c_void, bool, bool, f32, bool)> = a
         .pegs
         .iter()
-        .map(|p| (p.x, p.ropey, p.tilt, p.a, p.v, p.tw, p.th, p.thumb, p.hover, p.falling, (now() - p.arrived_at) as f32))
+        .map(|p| (p.x, p.ropey, p.tilt, p.a, p.v, p.tw, p.th, p.thumb, p.hover, p.falling, (now() - p.arrived_at) as f32, p.id == press_id))
         .collect();
     let shown = a.shown;
-    for (x, ropey, tilt, ang, _v, tw, th, thumb, hover, falling, age) in pegs {
+    for (x, ropey, tilt, ang, _v, tw, th, thumb, hover, falling, age, pressed) in pegs {
         let state = canvas.save();
         let drop = if falling { (age / 300.0).min(1.0) * 130.0 } else { 0.0 };
         let arrive = if age < 460.0 { (1.0 - age / 460.0) * -34.0 } else { 0.0 };
@@ -746,11 +768,10 @@ fn render_one(idx: usize) {
         canvas.fill_rect(cx - 4, cy - 11, 3, 26, 0xFF_E3B981);
         canvas.fill_rect(cx - 8, cy - 5, 16, 7, 0xFF_8A6B4A);
         canvas.line(cx, cy + 3, cx, cy + 15, 0xA6_462D14, 1.6);
-        // 相框阴影
+        // 相框阴影：两层近似柔和投影（原为三层同色叠加，白底实测峰值与拖尾见文件头常量注释）
         let top = cy + 12;
-        for k in 0..3 {
-            canvas.round_rect(cx - 75 + k * 2, top + k * 3, 150, 131, 9, 0x14_0F0C08);
-        }
+        canvas.round_rect(cx - 75 + SHADOW_NEAR_DX, top + SHADOW_NEAR_DY, 150, 131, 9, SHADOW_NEAR);
+        canvas.round_rect(cx - 75 + SHADOW_FAR_DX, top + SHADOW_FAR_DY, 150, 131, 9, SHADOW_FAR);
         // 白边拍立得
         canvas.round_rect(cx - 75, top, 150, 131, 9, 0xFF_FFFE_FB);
         canvas.fill_rect(cx - 68, top + 20, 136, 100, 0xFF_F6F2E9);
@@ -764,9 +785,12 @@ fn render_one(idx: usize) {
         }
         // 玻璃斜光
         canvas.fill_rect(cx - 68, top + 7, 136, 12, 0x24_FFFFFF);
-        // hover：卡片微放大用外框近似；✕ 按钮
-        if hover && shown {
-            canvas.round_rect(cx - 76, top - 1, 152, 133, 10, 0x22_FFFFFF);
+        // hover / 按下：卡片微放大用外框近似；✕ 按钮
+        // 按下时外框更亮一档 —— 复制要等双击窗过去（默认 ~500ms），
+        // 这圈高亮是"点到了"的即时反馈，不然会以为没反应。
+        if (hover || pressed) && shown {
+            let ring = if pressed { 0x3C_FFFFFF } else { 0x22_FFFFFF };
+            canvas.round_rect(cx - 76, top - 1, 152, 133, 10, ring);
             canvas.fill_rect(cx - 68 + 136 - 12, top + 7, 26, 4, 0x14_FFFFFF);
             // ✕：20×20 圆角贴片，中心落在卡片右上角；命中热区 30×30（XBTN_HIT）
             let bx = (cx as f32 + CARD_W / 2.0 - XBTN_SIZE / 2.0) as i32;
@@ -966,8 +990,17 @@ fn win32_empty_clipboard() { unsafe { EmptyClipboard(); } }
 fn win32_set_clipboard(h: isize) { unsafe { SetClipboardData(CF_DIB, h); } }
 fn win32_close_clipboard() { unsafe { CloseClipboard(); } }
 
+/// 自动化验证钩子：TQ_NO_SHELL=1 时只记 trace、不真的拉起外部程序。
+/// （双击用例要验证"没有复制"，但不想在桌面上弹出看图器窗口。）
+fn shell_disabled() -> bool {
+    std::env::var_os("TQ_NO_SHELL").is_some()
+}
+
 fn shell_open(path: &PathBuf) {
     trace::ev("shell_open", &path.to_string_lossy());
+    if shell_disabled() {
+        return;
+    }
     let f = wide(&path.to_string_lossy());
     let op = wide("open");
     unsafe { ShellExecuteW(0, op.as_ptr(), f.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
@@ -975,6 +1008,9 @@ fn shell_open(path: &PathBuf) {
 
 fn shell_edit(path: &PathBuf) {
     trace::ev("shell_edit", &path.to_string_lossy());
+    if shell_disabled() {
+        return;
+    }
     let exe = wide("mspaint.exe");
     let f = wide(&path.to_string_lossy());
     let op = wide("open");
@@ -1123,9 +1159,10 @@ fn do_copy(a: &mut App, id: &str) {
         // 之后立刻 OpenClipboard 可能拿不到内容（owner 正在渲染），此时退化为
         // 「时间窗内一律跳过剪贴板通道」，否则就会多挂一张一模一样的图。
         let t = now();
-        match win32::clipboard_snapshot() {
-            Some(snap) => {
-                let key = visual::visual_key(&snap.quantized, snap.width, snap.height);
+        // 只要指纹，不需要落盘用的全尺寸行数据 —— 用轻量探测
+        match win32::clipboard_probe() {
+            Some(probe) => {
+                let key = visual::visual_key(&probe.quantized, probe.width, probe.height);
                 trace::ev("copy_suppress", "key");
                 a.core.suppress_copy(&key, t);
             }
@@ -1472,10 +1509,18 @@ fn peek_on_new(a: &mut App) {
 }
 
 fn tick_clipboard(a: &mut App, t: i64) {
-    let Some(snap) = win32::clipboard_snapshot() else { return };
-    let key = visual::visual_key(&snap.quantized, snap.width, snap.height);
-    let dims = visual::dims(snap.width, snap.height);
+    // 轻量探测：只取 24×24 指纹（576 次采样），不建全尺寸缓冲。
+    // 原来这里每次都把整幅 DIB 逐像素搬进 png_rows（2560×1600 → 12.3MB），
+    // 而剪贴板里放着一张图不动时，它每 800ms 白搬一次。
+    let Some(probe) = win32::clipboard_probe() else { return };
+    let key = visual::visual_key(&probe.quantized, probe.width, probe.height);
+    let dims = visual::dims(probe.width, probe.height);
     if a.core.poll_clipboard(&key, &dims, t) == ClipDecision::Accept {
+        // 确认要收下，才做全尺寸解码；并复核指纹，防止这几毫秒里剪贴板又变了
+        let Some(snap) = win32::clipboard_export(&probe) else {
+            a.core.forget_clipboard_key();
+            return;
+        };
         let bytes = png::encode_rows(snap.width, snap.height, &snap.png_rows);
         if bytes.is_empty() {
             return;
@@ -1508,6 +1553,13 @@ fn keep_on_top(a: &App) {
             SetWindowPos(d.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
+    }
+}
+
+/// 立刻落盘并记下"已写入的内容"，免得 tick 里再重复写同一份配置。
+fn persist_cfg(a: &mut App) {
+    if Settings::save(&a.data_dir, &a.cfg).is_ok() {
+        a.cfg_sig = a.cfg.to_json();
     }
 }
 
@@ -1551,7 +1603,12 @@ fn tick() {
     }
     if t - a.last_tick[5] >= 3500 {
         a.last_tick[5] = t;
-        let _ = Settings::save(&a.data_dir, &a.cfg);
+        // 只有配置真的变了才落盘。原来这里是无条件每 3.5 秒写一次
+        // （常驻一天约 2.5 万次 fs::write），纯属白写盘。
+        let json = a.cfg.to_json();
+        if json != a.cfg_sig && Settings::save(&a.data_dir, &a.cfg).is_ok() {
+            a.cfg_sig = json;
+        }
     }
 
     // peek 到期 / 延迟收起
@@ -1583,10 +1640,24 @@ fn tick() {
     // 长按
     if a.gesture.down && !a.gesture.held && !a.gesture.dragging && t - a.gesture.down_at >= HOLD_MS {
         a.gesture.held = true;
+        // 长按=编辑，跟"单击复制"互斥：把那次待复制撤掉
+        a.gesture.pending_copy = None;
+        a.gesture.press_id.clear();
+        a.dirty = true;
         let id = a.gesture.id.clone();
         trace::ev("hold", &id);
         if let Some(p) = a.item_path(&id) {
             shell_edit(&p);
+        }
+    }
+
+    // 单击延时落地：双击判定窗过去、期间没有第二击，才真正写剪贴板。
+    // 原来按下即复制，双击打开前必然先复制一遍。
+    if let Some((id, due)) = a.gesture.pending_copy.clone() {
+        if t >= due {
+            a.gesture.pending_copy = None;
+            trace::ev("click", "single");
+            do_copy(a, &id);
         }
     }
 
@@ -1901,7 +1972,15 @@ extern "system" fn wnd_proc(hwnd: isize, msg: u32, wp: usize, lp: isize) -> isiz
                 a.gesture.down_at = now();
                 a.gesture.held = false;
                 a.gesture.dragging = false;
-                a.gesture.id = id;
+                // 同一张卡在双击窗口内再次按下 = 这多半是双击：立刻取消那次"待复制"，
+                // 否则慢一点的双击会在"打开"之前先把图复制一遍。
+                if a.gesture.pending_copy.as_ref().map(|(pid, _)| pid == &id).unwrap_or(false) {
+                    a.gesture.pending_copy = None;
+                    trace::ev("click", "cancel-pending");
+                }
+                a.gesture.id = id.clone();
+                a.gesture.press_id = id;
+                a.dirty = true; // 让按下高亮立刻出现（静止态本来不重绘）
             } else {
                 trace::ev("down", "empty");
             }
@@ -1935,20 +2014,31 @@ extern "system" fn wnd_proc(hwnd: isize, msg: u32, wp: usize, lp: isize) -> isiz
             a.gesture.down = false;
             a.dragging_until = 0;
             if g_held || g_drag {
+                a.gesture.pending_copy = None;
+                a.gesture.press_id.clear();
+                a.dirty = true;
                 trace::ev("click", if g_held { "held" } else { "drag" });
                 return 0;
             }
-            if now() - last_at < DOUBLE_MS && last_id == id {
+            let dbl = win32::double_click_ms();
+            if now() - last_at < dbl && last_id == id {
+                // 真双击：只打开，不碰剪贴板（那次待复制已在 DOWN 时取消）
                 a.gesture.last_click_at = 0;
+                a.gesture.pending_copy = None;
+                a.gesture.press_id.clear();
+                a.dirty = true;
                 trace::ev("click", "double");
                 if let Some(p) = a.item_path(&id) {
                     shell_open(&p);
                 }
             } else {
+                // 单击先记账，等判定窗过去再复制：给双击留出干净的时间窗
                 a.gesture.last_click_at = now();
                 a.gesture.last_click_id = id.clone();
-                trace::ev("click", "single");
-                do_copy(a, &id);
+                a.gesture.pending_copy = Some((id, now() + dbl));
+                a.gesture.press_id.clear();
+                a.dirty = true;
+                trace::ev("click", "single-pending");
             }
             return 0;
         }
@@ -2042,24 +2132,24 @@ fn handle_command(id: u16) {
         ID_TAKEOVER => {
             a.cfg.take_over = !a.cfg.take_over;
             a.core.set_options(Some(a.cfg.take_over), None);
-            let _ = Settings::save(&a.data_dir, &a.cfg);
+            persist_cfg(a);
         }
         ID_CLIPWATCH => {
             a.cfg.clipboard_watch = !a.cfg.clipboard_watch;
             a.core.set_options(None, Some(a.cfg.clipboard_watch));
-            let _ = Settings::save(&a.data_dir, &a.cfg);
+            persist_cfg(a);
         }
         ID_HINT => {
             // 只改绘制开关，不碰布局：胶囊在 render_one 里按 cfg 决定画不画，
             // 所以切换后请求一次重绘即可立即生效（面板没展开时改的则是下次展开生效）。
             a.cfg.show_hint = !a.cfg.show_hint;
-            let _ = Settings::save(&a.data_dir, &a.cfg);
+            persist_cfg(a);
             a.dirty = true;
             trace::ev("hint", if a.cfg.show_hint { "on" } else { "off" });
         }
         ID_ANIM => {
             a.cfg.anim = !a.cfg.anim;
-            let _ = Settings::save(&a.data_dir, &a.cfg);
+            persist_cfg(a);
             // 关掉时若正好在动画中途，直接跳到终点，别让面板停在半路
             if !a.cfg.anim {
                 a.finish_anim();
@@ -2084,13 +2174,13 @@ fn handle_command(id: u16) {
         id if (ID_MAX_BASE..ID_MAX_BASE + 100).contains(&id) => {
             // 子菜单「绳上最多相片数」：改完立刻重排，多出来的相片会被摘下但文件不动
             a.cfg.max_pegs = (id - ID_MAX_BASE) as i64;
-            let _ = Settings::save(&a.data_dir, &a.cfg);
+            persist_cfg(a);
             a.rescan();
             trace::ev("max_pegs", &a.cfg.max_pegs.to_string());
         }
         id if (ID_WIND_BASE..ID_WIND_BASE + 100).contains(&id) => {
             a.cfg.wind = (id - ID_WIND_BASE) as i64;
-            let _ = Settings::save(&a.data_dir, &a.cfg);
+            persist_cfg(a);
             // 关微风时把正在摆的相片就地冻结，否则要等 5 秒衰减才静止
             if a.cfg.wind == 0 {
                 a.calm_all();
@@ -2182,6 +2272,7 @@ pub fn run(opts: GuiOptions) {
         )
     };
 
+    let cfg_sig_init = cfg2.to_json();
     unsafe {
         APP = Some(App {
             cfg: cfg2,
@@ -2228,6 +2319,7 @@ pub fn run(opts: GuiOptions) {
             fps_frames: 0,
             fps_since: t0,
             last_items_sig: String::new(),
+            cfg_sig: cfg_sig_init,
             probe_out: opts.probe_out,
             probe_start: std::time::Instant::now(),
             first_run_show_at: if first_run || force_show { t0 + 800 } else { 0 },
