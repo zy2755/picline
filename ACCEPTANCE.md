@@ -1235,3 +1235,33 @@ GDI 12→12、退出干净；二期注册表翻转 + 定向广播：4 次真实�
 `scripts/record-demo.py` 里写死的便携版文件名。
 
 git tag `v0.1.5`，Release 附三件套 + `SHA256SUMS.txt`。
+
+#### 8.25 关于页加 GitHub 仓库入口（2026-12-04）
+
+**需求**：关于页里要有能直达仓库的入口。
+
+**做法**（`src/gui.rs` 的 `ID_ABOUT` 分支）
+
+- 正文加两行：「源码与问题反馈:」+ 单独一行的 `https://github.com/zy2755/picline`。
+  地址抽成常量 `REPO_URL`，文案由纯函数 `about_text()` 生成，避免地址在两处各写一遍。
+- 按钮从 `MB_OK` 换成 `MB_YESNO`，点「是」走新增的 `shell_open_url()` → `ShellExecuteW("open", url)`。
+- **默认按钮给了「否」（`MB_DEFBUTTON2`）**：只想看版本号的人习惯敲回车，
+  默认「是」会莫名其妙弹出浏览器。代价是多点一下，这个取舍更稳。
+- MessageBox 没法自定义按钮文案（要 TaskDialog，得先激活 comctl32 v6 清单，本项目没有），
+  所以正文以「现在打开这个仓库吗?」收尾，让「是/否」的指向不含糊。
+- `TQ_NO_SHELL=1` 对 URL 入口同样生效（只落 trace），验收脚本不会真的拉起浏览器。
+
+**单测** `about_text_carries_repo_entry`：版本号跟着 `CARGO_PKG_VERSION`、正文含 `REPO_URL`
+且是 https、结尾问句存在（问句丢了就没人知道按钮点了会干嘛）。
+
+**实测**：隔离实例（`TQ_INSTANCE` / `TQ_DATA_DIR`）启动后向 message-only 控制窗口
+发 `WM_COMMAND(6)` 弹窗，两轮点检：
+
+| 操作 | trace | 对话框 |
+| --- | --- | --- |
+| 点「否」 | `about=close` | 关闭 |
+| 点「是」 | `about=open_repo` + `shell_url=https://github.com/zy2755/picline` | 关闭 |
+
+截图核对：链接独立一行、无截断无乱码、默认按钮是「否」（蓝色焦点框）。
+`cargo test` 61/61，release 零警告。
+

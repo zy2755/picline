@@ -86,6 +86,12 @@ pub const REG_SZ: u32 = 1;
 
 pub const MB_ICONINFORMATION: u32 = 0x0040;
 pub const MB_OK: u32 = 0;
+// 关于页除了展示信息，还兼作"打开 GitHub 仓库"的入口：
+// 用 YES/NO 两个按钮，默认按钮放到「否」(MB_DEFBUTTON2)，
+// 看完版本号顺手敲回车是关掉，不会误开浏览器。
+pub const MB_YESNO: u32 = 0x0004;
+pub const MB_DEFBUTTON2: u32 = 0x0100;
+pub const IDYES: i32 = 6;
 
 #[repr(C)]
 pub struct WndClassExW {
