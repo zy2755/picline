@@ -1265,3 +1265,29 @@ git tag `v0.1.5`，Release 附三件套 + `SHA256SUMS.txt`。
 截图核对：链接独立一行、无截断无乱码、默认按钮是「否」（蓝色焦点框）。
 `cargo test` 61/61，release 零警告。
 
+#### 8.26 v0.1.6 发版：关于页的 GitHub 仓库入口（2026-12-04）
+
+**本版内容**：8.25 那一处改动——关于页正文带仓库地址，点「是」用默认浏览器打开
+<https://github.com/zy2755/picline>，默认按钮停在「否」。除此之外没有行为变化。
+
+**验证**：`cargo test` 61/61（构建脚本里跑的那遍），release 零警告；
+`FileVersion=0.1.6`、`ProductName=图墙`、内嵌图标 3 档齐全（构建脚本第 2 步断言）。
+关于页两轮点检见 8.25。
+
+**产物**（`scripts/build-dist.sh`）
+
+| 产物 | 大小 | SHA256 |
+| --- | --- | --- |
+| `PicLine-0.1.6-win-x64-portable.exe` | 705,024 B（689 KB） | `65240ef4f43b5c3ebafe882c2d3fa5232ca1fc68f63d0271c405f6aba576f15a` |
+| `PicLine-0.1.6-win-x64-setup.exe` | 664,277 B（649 KB） | `e68e7091b47cbc05895f728d2cd340350bda8348fbf5ed3f7a8a0ca2810cf5e2` |
+| `PicLine-0.1.6-win-x64-portable.zip` | 261,302 B（255 KB） | `2bdc185abd45b66bdca664c670b95ce17ba45b66473933bcc8ee1bee27cdcfdc` |
+
+体积与 0.1.5 基本持平（+512 B / +187 B / +348 B），站点上 688 KB / 649 KB 的文案无需改。
+
+**同步更新的引用**：`README.md` 三行下载表文件名、`docs/index.html`
+（两个下载链接、`ver-note`、SHA256 段标题与哈希）、`scripts/record-demo.py` 里的便携版文件名。
+
+**本机部署**：替换 `%LOCALAPPDATA%\Programs\图墙\picline-core.exe` 为 0.1.6（哈希与验收二进制一致）。
+
+git tag `v0.1.6`，Release 附三件套 + `SHA256SUMS.txt`。
+
