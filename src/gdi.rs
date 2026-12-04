@@ -73,6 +73,12 @@ extern "system" {
     ) -> i32;
     pub fn GdipGetImageGraphicsContext(image: *mut c_void, g: *mut *mut c_void) -> i32;
     pub fn GdipDeleteGraphics(g: *mut c_void) -> i32;
+    pub fn GdipCreateFromHDC(hdc: isize, g: *mut *mut c_void) -> i32;
+    pub fn GdipMeasureString(
+        g: *mut c_void, s: *const u16, len: i32, font: *mut c_void,
+        layout: *const RectF, fmt: *mut c_void, bounds: *mut RectF,
+        fitted: *mut i32, lines: *mut i32,
+    ) -> i32;
     pub fn GdipDisposeImage(image: *mut c_void) -> i32;
     pub fn GdipGraphicsClear(g: *mut c_void, color: u32) -> i32;
     pub fn GdipSetSmoothingMode(g: *mut c_void, mode: i32) -> i32;
@@ -283,6 +289,46 @@ fn release_caches() {
     }
 }
 
+/// 取（必要时创建）指定字号的字体对象，失败返回 null。
+/// 抽成独立函数是为了让 text() 与 measure_text() 共用同一份缓存：
+/// 量的和画的必须是同一个字体对象，否则流式排布会差几个像素。
+unsafe fn ensure_font(cache: &mut TextCache, size: f32) -> *mut c_void {
+    if cache.family.is_null() {
+        let family_name = wide("Microsoft YaHei UI");
+        let mut family: *mut c_void = std::ptr::null_mut();
+        if GdipCreateFontFamilyFromName(family_name.as_ptr(), std::ptr::null_mut(), &mut family) != 0 {
+            return std::ptr::null_mut();
+        }
+        cache.family = family;
+    }
+    // 字号按 0.01px 取整做键：同一字号跨帧、跨元素只建一次字体对象
+    let key = (size * 100.0).round() as i32;
+    if let Some(&(_, f)) = cache.fonts.iter().find(|(k, _)| *k == key) {
+        return f;
+    }
+    let mut f: *mut c_void = std::ptr::null_mut();
+    if GdipCreateFont(cache.family, size, FONT_REGULAR, UNIT_PIXEL, &mut f) != 0 {
+        return std::ptr::null_mut();
+    }
+    cache.fonts.push((key, f));
+    f
+}
+
+/// 左对齐 / 居中两种 StringFormat，同样只建一次
+unsafe fn ensure_fmt(cache: &mut TextCache, center: bool) -> *mut c_void {
+    let slot = if center { &mut cache.fmt_center } else { &mut cache.fmt_near };
+    if slot.is_null() {
+        let mut fmt: *mut c_void = std::ptr::null_mut();
+        if GdipCreateStringFormat(0, 0, &mut fmt) != 0 {
+            return std::ptr::null_mut();
+        }
+        GdipSetStringFormatAlign(fmt, if center { ALIGN_CENTER } else { ALIGN_NEAR });
+        GdipSetStringFormatLineAlign(fmt, ALIGN_CENTER);
+        *slot = fmt;
+    }
+    *slot
+}
+
 /// 加载图片文件为 GpImage，失败返回 null（等价"解不开就放着不动"）
 pub fn load_image(path: &std::path::Path) -> *mut c_void {
     unsafe {
@@ -371,6 +417,21 @@ impl Canvas {
             GdipSetSmoothingMode(g, SMOOTH_ANTIALIAS);
             GdipSetTextRenderingHint(g, TEXT_ANTIALIAS);
             Some(Self { bmp, g, w, h })
+        }
+    }
+
+    /// 直接画到窗口 DC：普通窗口双缓冲用（先画进内存 DC，再 BitBlt）。
+    /// 不持有位图，bmp 为空 —— Drop 里会跳过 DisposeImage。
+    /// 绘制方法与 Canvas 完全共用，所以关于窗口的画法跟面板是同一套。
+    pub fn from_hdc(hdc: isize) -> Option<Self> {
+        unsafe {
+            let mut g: *mut c_void = std::ptr::null_mut();
+            if GdipCreateFromHDC(hdc, &mut g) != 0 {
+                return None;
+            }
+            GdipSetSmoothingMode(g, SMOOTH_ANTIALIAS);
+            GdipSetTextRenderingHint(g, TEXT_ANTIALIAS);
+            Some(Self { bmp: std::ptr::null_mut(), g, w: 0, h: 0 })
         }
     }
 
@@ -493,44 +554,47 @@ impl Canvas {
             Err(poisoned) => poisoned.into_inner(),
         };
         unsafe {
-            if cache.family.is_null() {
-                let family_name = wide("Microsoft YaHei UI");
-                let mut family: *mut c_void = std::ptr::null_mut();
-                if GdipCreateFontFamilyFromName(family_name.as_ptr(), std::ptr::null_mut(), &mut family) != 0 {
-                    return;
-                }
-                cache.family = family;
+            let font = ensure_font(&mut cache, size);
+            if font.is_null() {
+                return;
             }
-            // 字号按 0.01px 取整做键：同一字号跨帧、跨元素只建一次字体对象
-            let key = (size * 100.0).round() as i32;
-            let font = match cache.fonts.iter().find(|(k, _)| *k == key) {
-                Some(&(_, f)) => f,
-                None => {
-                    let mut f: *mut c_void = std::ptr::null_mut();
-                    if GdipCreateFont(cache.family, size, FONT_REGULAR, UNIT_PIXEL, &mut f) != 0 {
-                        return;
-                    }
-                    cache.fonts.push((key, f));
-                    f
-                }
-            };
-            let slot = if center { &mut cache.fmt_center } else { &mut cache.fmt_near };
-            if slot.is_null() {
-                let mut fmt: *mut c_void = std::ptr::null_mut();
-                if GdipCreateStringFormat(0, 0, &mut fmt) != 0 {
-                    return;
-                }
-                GdipSetStringFormatAlign(fmt, if center { ALIGN_CENTER } else { ALIGN_NEAR });
-                GdipSetStringFormatLineAlign(fmt, ALIGN_CENTER);
-                *slot = fmt;
-            }
-            let fmt = *slot;
+            let fmt = ensure_fmt(&mut cache, center);
             if fmt.is_null() {
                 return;
             }
             let t = wide(s);
             let rect = RectF { x, y, w, h };
             GdipDrawString(self.g, t.as_ptr(), -1, font, &rect, fmt, brush);
+        }
+    }
+
+    /// 量一段文字在指定字号下的宽度（像素）。
+    /// 关于窗口的链接是流式排布，必须知道每条实际多宽才能决定换行位置。
+    pub fn measure_text(&self, s: &str, size: f32) -> f32 {
+        if s.is_empty() {
+            return 0.0;
+        }
+        let mut cache = match TEXT_CACHE.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        unsafe {
+            let font = ensure_font(&mut cache, size);
+            let fmt = ensure_fmt(&mut cache, false);
+            if font.is_null() || fmt.is_null() {
+                return 0.0;
+            }
+            let t = wide(s);
+            let layout = RectF { x: 0.0, y: 0.0, w: 100_000.0, h: size * 2.0 };
+            let mut bounds = RectF { x: 0.0, y: 0.0, w: 0.0, h: 0.0 };
+            if GdipMeasureString(
+                self.g, t.as_ptr(), -1, font, &layout, fmt, &mut bounds,
+                std::ptr::null_mut(), std::ptr::null_mut(),
+            ) != 0
+            {
+                return 0.0;
+            }
+            bounds.w
         }
     }
 
@@ -566,8 +630,13 @@ impl Canvas {
 impl Drop for Canvas {
     fn drop(&mut self) {
         unsafe {
-            GdipDeleteGraphics(self.g);
-            GdipDisposeImage(self.bmp);
+            if !self.g.is_null() {
+                GdipDeleteGraphics(self.g);
+            }
+            // from_hdc 出来的画布没有自己的位图，别去删空句柄
+            if !self.bmp.is_null() {
+                GdipDisposeImage(self.bmp);
+            }
         }
     }
 }

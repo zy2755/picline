@@ -1111,36 +1111,6 @@ fn shell_edit(path: &PathBuf) {
     unsafe { ShellExecuteW(0, op.as_ptr(), exe.as_ptr(), f.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) };
 }
 
-/// 打开网址（关于页的仓库入口走这里）。
-/// 和 shell_open 一样尊重 TQ_NO_SHELL：验收脚本里只留 trace，不真的拉起浏览器。
-fn shell_open_url(url: &str) {
-    trace::ev("shell_url", url);
-    if shell_disabled() {
-        return;
-    }
-    let f = wide(url);
-    let op = wide("open");
-    unsafe { ShellExecuteW(0, op.as_ptr(), f.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
-}
-
-/// 项目主页。关于页里的入口与文案都用这一份，别在两处各写一遍。
-const REPO_URL: &str = "https://github.com/zy2755/picline";
-
-/// 关于页正文。抽成纯函数是为了能单测：仓库地址必须真的出现在文案里，
-/// 且结尾那句问话要和 MB_YESNO 的「是」对上，不然用户不知道点了会发生什么。
-fn about_text() -> String {
-    format!(
-        "图墙 v{}\n\n\
-         截图,晾起来。\n\n\
-         灵感来自 Alejandro Buján 的 Tendedero(macOS)。\n\
-         本作品为其 Windows 移植,代码以 MIT 许可发布。\n\n\
-         源码与问题反馈:\n\
-         {}\n\n\
-         现在打开这个仓库吗?",
-        env!("CARGO_PKG_VERSION"),
-        REPO_URL
-    )
-}
 
 fn trash(path: &PathBuf) -> Result<(), String> {
     let from = wide_double(&path.to_string_lossy());
@@ -2486,22 +2456,8 @@ fn handle_command(id: u16) {
         }
         ID_AUTOSTART => set_autostart(!autostart_enabled()),
         ID_ABOUT => {
-            let text = wide(&about_text());
-            let cap = wide("关于 图墙");
-            // 关于页兼作仓库入口：点「是」打开 REPO_URL，点「否」/Esc 关闭。
-            // 默认按钮给了「否」，避免只为看版本号的人敲回车误开浏览器。
-            let r = unsafe {
-                MessageBoxW(
-                    0,
-                    text.as_ptr(),
-                    cap.as_ptr(),
-                    MB_ICONINFORMATION | MB_YESNO | MB_DEFBUTTON2,
-                )
-            };
-            trace::ev("about", if r == IDYES { "open_repo" } else { "close" });
-            if r == IDYES {
-                shell_open_url(REPO_URL);
-            }
+            // 自绘的关于窗口：横幅 + 版本信息 + 可点链接（见 about.rs）
+            crate::about::show();
         }
         ID_QUIT => unsafe { PostQuitMessage(0) },
         id if (ID_MAX_BASE..ID_MAX_BASE + 100).contains(&id) => {
@@ -2760,19 +2716,6 @@ mod tests {
         assert!(super::is_theme_change(super::WM_THEMECHANGED, 0));
         // 其它消息即便带同名 lParam 也不认
         assert!(!super::is_theme_change(super::WM_TIMER, lp_imm));
-    }
-
-    #[test]
-    fn about_text_carries_repo_entry() {
-        let t = super::about_text();
-        // 版本号跟着 Cargo.toml 走，不写死
-        assert!(t.contains(&format!("图墙 v{}", env!("CARGO_PKG_VERSION"))));
-        // 仓库入口：地址得真在正文里，且是 https（ShellExecuteW 才认）
-        assert!(t.contains(super::REPO_URL), "关于页正文里没有仓库地址");
-        assert!(super::REPO_URL.starts_with("https://github.com/"));
-        // 结尾问句必须存在：MB_YESNO 的按钮没有自定义文案，
-        // 少了这句用户不知道点「是」会开浏览器
-        assert!(t.trim_end().ends_with("现在打开这个仓库吗?"), "关于页缺『打开仓库』的问句");
     }
 
     #[test]

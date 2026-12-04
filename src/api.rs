@@ -93,6 +93,74 @@ pub const MB_YESNO: u32 = 0x0004;
 pub const MB_DEFBUTTON2: u32 = 0x0100;
 pub const IDYES: i32 = 6;
 
+// ---- 关于窗口（自绘）----
+pub const WM_PAINT: u32 = 0x000F;
+pub const WM_CLOSE: u32 = 0x0010;
+pub const WM_ERASEBKGND: u32 = 0x0014;
+pub const WM_KEYDOWN: u32 = 0x0100;
+pub const WM_DPICHANGED: u32 = 0x02E0;
+pub const WS_CAPTION: u32 = 0x00C0_0000;
+pub const WS_SYSMENU: u32 = 0x0008_0000;
+pub const SW_SHOW: i32 = 5;
+pub const VK_ESCAPE: u32 = 0x1B;
+pub const VK_RETURN: u32 = 0x0D;
+pub const SRCCOPY: u32 = 0x00CC_0020;
+pub const DI_NORMAL: u32 = 0x0003;
+pub const TME_LEAVE: u32 = 0x0000_0002;
+/// IDC_HAND（MAKEINTRESOURCE(32649)）：悬停可点元素时换成手型
+pub const IDC_HAND: u16 = 32649;
+/// GetFileAttributesExW 的 info level
+pub const GET_FILEEX_INFO_STANDARD: i32 = 0;
+
+#[repr(C)]
+pub struct PaintStruct {
+    pub hdc: isize,
+    pub f_erase: i32,
+    pub rc_paint: Rect,
+    pub f_restore: i32,
+    pub f_inc_update: i32,
+    pub reserved: [u8; 32],
+}
+
+#[repr(C)]
+pub struct TrackMouseEventW {
+    pub cb_size: u32,
+    pub dw_flags: u32,
+    pub hwnd_track: isize,
+    pub dw_hover_time: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct FileTime {
+    pub low: u32,
+    pub high: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct SystemTime {
+    pub year: u16,
+    pub month: u16,
+    pub dow: u16,
+    pub day: u16,
+    pub hour: u16,
+    pub minute: u16,
+    pub second: u16,
+    pub ms: u16,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Win32FileAttributeData {
+    pub attrs: u32,
+    pub creation: FileTime,
+    pub access: FileTime,
+    pub write: FileTime,
+    pub size_high: u32,
+    pub size_low: u32,
+}
+
 #[repr(C)]
 pub struct WndClassExW {
     pub cb_size: u32,
@@ -294,6 +362,20 @@ extern "system" {
     pub fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfoExW) -> i32;
     pub fn GetForegroundWindow() -> isize;
     pub fn GetWindowRect(h: isize, r: *mut Rect) -> i32;
+    // ---- 关于窗口 ----
+    pub fn BeginPaint(h: isize, ps: *mut PaintStruct) -> isize;
+    pub fn EndPaint(h: isize, ps: *const PaintStruct) -> i32;
+    pub fn GetClientRect(h: isize, r: *mut Rect) -> i32;
+    pub fn InvalidateRect(h: isize, r: *const Rect, erase: i32) -> i32;
+    pub fn UpdateWindow(h: isize) -> i32;
+    pub fn IsWindow(h: isize) -> i32;
+    pub fn DrawIconEx(
+        hdc: isize, x: i32, y: i32, icon: isize, cx: i32, cy: i32,
+        istep: u32, hbr_flicker: isize, flags: u32,
+    ) -> i32;
+    pub fn TrackMouseEvent(tme: *mut TrackMouseEventW) -> i32;
+    pub fn GetDpiForWindow(h: isize) -> u32;
+    pub fn AdjustWindowRectEx(r: *mut Rect, style: u32, menu: i32, ex_style: u32) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -306,11 +388,23 @@ extern "system" {
     ) -> isize;
     pub fn SelectObject(dc: isize, obj: isize) -> isize;
     pub fn DeleteObject(obj: isize) -> i32;
+    // ---- 关于窗口的双缓冲 ----
+    pub fn CreateCompatibleBitmap(dc: isize, w: i32, h: i32) -> isize;
+    pub fn BitBlt(
+        dst: isize, x: i32, y: i32, w: i32, h: i32,
+        src: isize, sx: i32, sy: i32, rop: u32,
+    ) -> i32;
 }
 
 #[link(name = "kernel32")]
 extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> isize;
+    // 关于窗口的"构建于"时间：读 exe 自身的最后写入时间（复制不会改它）
+    pub fn GetFileAttributesExW(
+        name: *const u16, level: i32, data: *mut Win32FileAttributeData,
+    ) -> i32;
+    pub fn FileTimeToLocalFileTime(src: *const FileTime, dst: *mut FileTime) -> i32;
+    pub fn FileTimeToSystemTime(src: *const FileTime, dst: *mut SystemTime) -> i32;
     pub fn GlobalAlloc(flags: u32, size: usize) -> isize;
     pub fn GlobalLock(h: isize) -> *mut c_void;
     pub fn GlobalUnlock(h: isize) -> i32;

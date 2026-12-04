@@ -20,6 +20,7 @@
 #![allow(dead_code)]
 
 mod api;
+mod about;
 mod capture;
 mod drag;
 mod fullscreen;

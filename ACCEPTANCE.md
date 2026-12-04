@@ -1296,3 +1296,46 @@ git tag `v0.1.5`，Release 附三件套 + `SHA256SUMS.txt`。
 
 git tag `v0.1.6`，Release 附三件套 + `SHA256SUMS.txt`。
 
+#### 8.27 关于窗口改成自绘对话框（参考 TrafficMonitor 的样子，2026-12-04）
+
+**动机**：8.26 的 MessageBox 方案有两个硬伤 —— 按钮文字写死「是/否」（正文得靠一句问话去解释），
+正文里的网址是一串不能点的字符。参考图（TrafficMonitor）证明这两点都能靠自绘解决。
+
+**结构**（新模块 `src/about.rs`，约 500 行）
+
+- 独立窗口类 `PicLineAbout`，`WS_POPUP | WS_CAPTION | WS_SYSMENU`，固定尺寸 460×362 DIP，主屏居中。
+- **非模态**：不进自建消息循环，托盘程序本来没有主窗口，窗口开着照样收截图、走帧循环。
+  重复点「关于」只把已有窗口提到前面，不叠第二个。
+- 重绘：内存 DC + `CreateCompatibleBitmap` + 一次 `BitBlt`（`WM_ERASEBKGND` 直接返回 1），
+  悬停切换不闪。绘制复用 `gdi::Canvas` —— 新增 `Canvas::from_hdc()`（只包一层 Graphics、不持位图，
+  `Drop` 里对空 bmp 跳过 `DisposeImage`），所以面板和关于窗口用的是同一套 fill/round_rect/text。
+- 文字量宽：新增 `Canvas::measure_text()`（`GdipMeasureString`），与 `text()` 共用
+  `ensure_font()/ensure_fmt()` 抽出来的字体缓存 —— **量的和画的必须是同一个字体对象**，
+  否则流式排布会差几像素。
+- 链接：5 条按实际文字宽度流式排布、超宽换行；悬停换深色 + 下划线 + 手型光标；
+  点击 `ShellExecuteW("open", url)`，同样尊重 `TQ_NO_SHELL`（验收时只落 trace）。
+- 关闭：标题栏 ✕ / 「确定」/ `Esc` / `Enter`。
+- `WM_DPICHANGED` 按系统建议矩形重设大小并重绘，拖到另一块缩放不同的屏幕不发虚。
+- 图标：大图标与标题栏图标都从内嵌资源取，**固定用夜间款（深底浅线）**——窗口底色是浅米白，
+  日间款是米杏底，贴上去几乎没有边界；深底款才有轮廓。句柄是私有的，`WM_DESTROY` 里 `DestroyIcon`。
+
+**配色**：沿用图墙自己的暖色（米白 `#FBF7EF` / 沙色横幅渐变 `#EAD3B3→#FAF3E7` /
+暖棕链接 `#A2603A`、悬停 `#7C4222` / 按钮 `#C89A66`），没有照抄参考图的蓝。
+
+**"构建于"时间**：读 exe 自身的最后写入时间（`GetFileAttributesExW` → `FileTimeToLocalFileTime`
+→ `FileTimeToSystemTime`）。复制到安装目录不会改它，用户报问题时这行能直接确认是哪次构建。
+
+**踩到两个坑**
+
+1. `box` 是 Rust 关键字，`let box = ...` 直接编译报错（改成 `ibox`）。
+2. **注入坐标测悬停会得到假阴性**：`SendMessage(WM_MOUSEMOVE)` 伪造坐标后，
+   `TrackMouseEvent(TME_LEAVE)` 立刻发现真实光标不在窗口上，马上回一条 `WM_MOUSELEAVE`
+   把悬停清掉 —— 截图对比 0 像素差异，看着像"悬停没生效"。**必须 `SetCursorPos` 移动真实光标**
+   才会出现真实消息流。改真实光标后：`about_hover 0@100,360` → `about_paint hover=0`，
+   悬停变深 + 下划线确认；移出后 `hover=-1` 复位。
+
+**验证**：`cargo test` 64/64（新增 4 条：链接必须是 https 且仓库地址在表里、版本行含版本号与位数、
+渐变两端精确、`hit_test` 边界内外）。真机隔离实例实测：点「GitHub 仓库」→
+trace `about_link=https://github.com/zy2755/picline`；点「确定」→ 窗口销毁；`Esc` → 窗口销毁；
+重开正常。截图核对：标题栏图标、横幅渐变、链接两行排布、悬停态、按钮悬停。
+
