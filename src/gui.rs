@@ -815,16 +815,6 @@ fn render_one(idx: usize) {
         canvas.rotate_around(x, ropey, tilt + ang);
         let cx = x as i32;
         let cy = ropey as i32;
-        // 衣夹
-        let clip_w = (12.0 * s) as i32;
-        let clip_h = (26.0 * s) as i32;
-        let clip_x = cx - clip_w / 2;
-        let clip_y = (cy as f32 - 11.0 * s) as i32;
-        canvas.round_rect(clip_x, clip_y, clip_w, clip_h, (4.0 * s) as i32, 0xFF_C99A66);
-        canvas.fill_rect(clip_x + (2.0 * s) as i32, clip_y, ((3.0 * s) as i32).max(1), clip_h, 0xFF_E3B981);
-        canvas.fill_rect(cx - (8.0 * s) as i32, (cy as f32 - 5.0 * s) as i32,
-                         (16.0 * s) as i32, ((7.0 * s) as i32).max(1), 0xFF_8A6B4A);
-        canvas.line(cx, cy + (3.0 * s) as i32, cx, cy + (15.0 * s) as i32, 0xA6_462D14, 1.6 * s);
         // 相框阴影：两层近似柔和投影（原为三层同色叠加，白底实测峰值与拖尾见文件头常量注释）
         let top = cy + top_gap as i32;
         canvas.round_rect(cx - (cw / 2.0) as i32 + (SHADOW_NEAR_DX as f32 * s) as i32,
@@ -869,6 +859,26 @@ fn render_one(idx: usize) {
             canvas.round_rect(bx, by, bs as i32, bs as i32, xbtn_radius() as i32, 0xE8_28221A);
             canvas.text("✕", bx as f32, by as f32, bs, bs, 12.0 * s, 0xFF_F4EFE6, true);
         }
+        // 衣夹：必须画在照片之后。原来先画夹子再画卡片，照片把夹子下半截盖住，
+        // 看着像"照片挂在夹子下面"而不是"被夹住"。这里把夹子加高到压进卡顶 9px、
+        // 略加宽到 14px，并在最上层重画 —— 上瓣夹绳、下瓣压住照片边缘。
+        let clip_w = (14.0 * s) as i32;
+        let clip_h = (32.0 * s) as i32;
+        let clip_x = cx - clip_w / 2;
+        let clip_y = (cy as f32 - 11.0 * s) as i32;
+        // 夹子投在照片上的影子：压住纸片的立体感全靠这一层，没有它看起来是"贴上去的"
+        canvas.round_rect(clip_x + (2.0 * s) as i32, clip_y + (3.5 * s) as i32,
+                          clip_w, clip_h, (4.0 * s) as i32, 0x2E_3A2412);
+        canvas.round_rect(clip_x, clip_y, clip_w, clip_h, (4.0 * s) as i32, 0xFF_C99A66);
+        // 左侧高光
+        canvas.fill_rect(clip_x + (2.0 * s) as i32, clip_y + (2.0 * s) as i32,
+                         ((3.0 * s) as i32).max(1), clip_h - (4.0 * s) as i32, 0xFF_E3B981);
+        // 中间金属夹：把上下两瓣分开，正好落在绳子与照片顶边之间
+        canvas.fill_rect(cx - (9.0 * s) as i32, (cy as f32 - 5.0 * s) as i32,
+                         (18.0 * s) as i32, ((7.0 * s) as i32).max(1), 0xFF_7A5B3A);
+        // 下瓣压在照片上的那一道，略深一点，强化"夹住"的层次
+        canvas.fill_rect(clip_x + (1.0 * s) as i32, clip_y + clip_h - (3.0 * s) as i32,
+                         clip_w - (2.0 * s) as i32, ((3.0 * s) as i32).max(1), 0x8C_7A5230);
         canvas.restore(state);
     }
 
