@@ -1339,3 +1339,29 @@ git tag `v0.1.6`，Release 附三件套 + `SHA256SUMS.txt`。
 trace `about_link=https://github.com/zy2755/picline`；点「确定」→ 窗口销毁；`Esc` → 窗口销毁；
 重开正常。截图核对：标题栏图标、横幅渐变、链接两行排布、悬停态、按钮悬停。
 
+#### 8.28 v0.1.7 发版：自绘关于窗口（2026-12-04）
+
+**本版内容**：8.27 那一套——关于页从 MessageBox 换成自绘窗口，横幅 + 版本信息 +
+5 条可点链接 + 「确定」，非模态，链接悬停变色带下划线。除此之外没有行为变化。
+
+**体积变化**：697 / 653 / 259 KB，比 0.1.6 各涨 8.7 / 4.0 / 4.1 KB —— 新增的 `about.rs`
+（约 500 行绘制 + 布局）与 `gdi.rs` 的 `from_hdc` / `measure_text` 两条路径，
+没有引入任何依赖（仍然是单文件、零运行时）。
+
+**验证**：`cargo test` 64/64、release 零警告；`FileVersion=0.1.7`、`ProductName=图墙`、
+内嵌图标 3 档齐全。关于窗口的两轮点检（链接点击 / 确定 / Esc / 悬停）见 8.27。
+
+**产物**（`scripts/build-dist.sh`）
+
+| 产物 | 大小 | SHA256 |
+| --- | --- | --- |
+| `PicLine-0.1.7-win-x64-portable.exe` | 713,728 B（697 KB） | `052a43831ed0c88db53e89e96ca313fcf159220097da5e861473943c78f2b1c7` |
+| `PicLine-0.1.7-win-x64-setup.exe` | 668,251 B（653 KB） | `cba6913150625db454f6a1788d5b3f19a87f0170b813f0460545a600018abe3d` |
+| `PicLine-0.1.7-win-x64-portable.zip` | 265,460 B（259 KB） | `3f1cc2ce9ad4e000cc46a058931b55626ab53da226cb8270d9e85cb09e751c11` |
+
+**同步更新的引用**：`README.md` 三行下载表（文件名 + 体积）、`docs/index.html`
+（meta 里的两处 688→697、eyebrow、两个下载链接与体积、`ver-note`、stats、SHA256 段标题与哈希、
+"一个 697 KB 的文件"）、`scripts/record-demo.py` 便携版文件名。
+
+git tag `v0.1.7`，Release 附三件套 + `SHA256SUMS.txt`。
+

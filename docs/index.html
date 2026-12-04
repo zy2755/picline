@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>图墙 · PicLine — 截图，晾起来</title>
-<meta name="description" content="图墙把截图挂到屏幕顶端的一根晾衣绳上：指针往上一搭就滑下来，单击复制，拖进任何窗口。Rust + Win32 原生实现，单文件 688 KB、常驻 32 MB、一个进程，不联网、无统计。">
+<meta name="description" content="图墙把截图挂到屏幕顶端的一根晾衣绳上：指针往上一搭就滑下来，单击复制，拖进任何窗口。Rust + Win32 原生实现，单文件 697 KB、常驻 32 MB、一个进程，不联网、无统计。">
 <meta name="color-scheme" content="dark">
 <meta property="og:type" content="website">
 <meta property="og:title" content="图墙 · PicLine — 截图，晾起来">
-<meta property="og:description" content="截图不再落到桌面，而是夹在屏幕顶端的一根绳上。688 KB 单文件，32 MB 内存，一个进程。">
+<meta property="og:description" content="截图不再落到桌面，而是夹在屏幕顶端的一根绳上。697 KB 单文件，32 MB 内存，一个进程。">
 <meta property="og:image" content="demo.gif">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231b2531'/%3E%3Cpath d='M4 11h24' stroke='%23c89a66' stroke-width='1.6'/%3E%3Crect x='9' y='11' width='6' height='7' fill='%23c89a66'/%3E%3Crect x='6' y='18' width='12' height='9' rx='1.2' fill='%23f4ecdd'/%3E%3Crect x='8' y='20' width='8' height='4.6' fill='%232a3441'/%3E%3C/svg%3E">
 <style>
@@ -330,7 +330,7 @@
 <main>
 
 <section class="hero wrap" style="padding-top:64px">
-  <p class="eyebrow"><b>Windows</b> · 开源 · MIT · 单文件 688 KB</p>
+  <p class="eyebrow"><b>Windows</b> · 开源 · MIT · 单文件 697 KB</p>
   <h1>截图，<em>晾起来</em>。</h1>
   <p class="lede">
     按下 <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> 截完，图不会落到桌面，而是夹到屏幕顶端的
@@ -340,19 +340,19 @@
 
   <div class="cta">
     <a class="btn primary" id="dl-portable"
-       href="https://github.com/zy2755/picline/releases/download/v0.1.6/PicLine-0.1.6-win-x64-portable.exe">
-      下载便携版 <span class="sz">688 KB</span>
+       href="https://github.com/zy2755/picline/releases/download/v0.1.7/PicLine-0.1.7-win-x64-portable.exe">
+      下载便携版 <span class="sz">697 KB</span>
     </a>
     <a class="btn" id="dl-setup"
-       href="https://github.com/zy2755/picline/releases/download/v0.1.6/PicLine-0.1.6-win-x64-setup.exe">
-      安装版 <span class="sz">649 KB</span>
+       href="https://github.com/zy2755/picline/releases/download/v0.1.7/PicLine-0.1.7-win-x64-setup.exe">
+      安装版 <span class="sz">653 KB</span>
     </a>
     <a class="aside-link" href="https://github.com/zy2755/picline/releases/latest" target="_blank" rel="noopener">
       所有版本 / 更新日志 →
     </a>
   </div>
   <p class="hint">
-    <span id="ver-note">v0.1.6</span> · 免安装、无需任何运行库 · 未签名，首次运行会被 SmartScreen
+    <span id="ver-note">v0.1.7</span> · 免安装、无需任何运行库 · 未签名，首次运行会被 SmartScreen
     拦一下 → <a href="#faq-smartscreen">三秒处理</a>
   </p>
 
@@ -363,7 +363,7 @@
   </figure>
 
   <div class="stats">
-    <div><b>688 KB</b><span>单文件，免安装</span></div>
+    <div><b>697 KB</b><span>单文件，免安装</span></div>
     <div><b>32 MB</b><span>常驻内存</span></div>
     <div><b>1 个</b><span>进程</span></div>
     <div><b>0.55 s</b><span>截图落盘 → 上墙</span></div>
@@ -560,8 +560,8 @@
     </ul>
 
     <div class="sha">
-      <p>便携版 SHA256（v0.1.6）</p>
-      <code id="sha-line">65240ef4f43b5c3ebafe882c2d3fa5232ca1fc68f63d0271c405f6aba576f15a</code>
+      <p>便携版 SHA256（v0.1.7）</p>
+      <code id="sha-line">052a43831ed0c88db53e89e96ca313fcf159220097da5e861473943c78f2b1c7</code>
       <button id="copy-sha" type="button">复制校验值</button>
       <p style="margin:14px 0 0;line-height:1.65">
         Windows 自带 <code>certutil -hashfile 文件名 SHA256</code> 就能比对。
@@ -606,7 +606,7 @@
     <div class="ans">
       <p>创意不是它独有的——macOS 原版是 <a href="https://github.com/alejandrobujan/tendedero" target="_blank" rel="noopener">Tendedero</a>，
       Windows 上还有 Snapline、PicRope／图绳、Pegline 等社区移植。</p>
-      <p>它不打功能竞赛，只把「轻」做到极致：<b>不依赖任何运行时，一个 688 KB 的文件跑完所有事</b>，
+      <p>它不打功能竞赛，只把「轻」做到极致：<b>不依赖任何运行时，一个 697 KB 的文件跑完所有事</b>，
       常驻 32 MB、单进程。同一台机器上，这比任何一个 .NET/WPF 或 Electron 实现都要小一到两个数量级。</p>
     </div>
   </details>
