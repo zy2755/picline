@@ -8,9 +8,15 @@
 // 直接改名/复制就能当单文件 portable 用，资源管理器与快捷方式也能显示图标。
 
 #define IDI_APP 101
+#define IDI_APP_DAY 102
+#define IDI_APP_NIGHT 103
 #define VS_VERSION_INFO 1
 
 IDI_APP ICON "@ICON_PATH@"
+// 托盘深浅色双图标：101 仍是 exe 文件图标（资源管理器/快捷方式），
+// 102/103 只给托盘按系统主题挑。日间=浅底、夜间=深底，均含 16~64 多尺寸。
+IDI_APP_DAY ICON "@ICON_DAY_PATH@"
+IDI_APP_NIGHT ICON "@ICON_NIGHT_PATH@"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 0,1,1,0

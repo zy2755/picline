@@ -23,6 +23,9 @@ pub struct Settings {
     pub wind: i64,
     /// 弹出 / 收起动画（false 时瞬间到位，给晕动敏感或追求极快的人）
     pub anim: bool,
+    /// 托盘图标主题："auto" 跟随系统深浅色 / "day" 日间 / "night" 夜间。
+    /// 老配置没有这个键时按 auto；非法值回落 auto（与 wind 的夹紧思路一致）
+    pub icon_theme: String,
     /// 相片大小缩放百分比（70~130，100=基准 150×131）
     pub card_scale: i64,
     pub take_over: bool,
@@ -40,6 +43,7 @@ impl Default for Settings {
             show_hint: true,
             wind: 2,
             anim: true,
+            icon_theme: "auto".into(),
             card_scale: 100,
             take_over: true,
             clipboard_watch: true,
@@ -147,6 +151,14 @@ fn parse_string(b: &[u8], i: &mut usize) -> Option<String> {
     None
 }
 
+/// 把 scan_object 留下的「带引号原始值文本」解成字符串内容。
+/// 不是字符串（数字 / 布尔 / 对象）返回 None，调用方按缺键处理。
+fn json_string(raw: &str) -> Option<String> {
+    let b = raw.as_bytes();
+    let mut i = 0usize;
+    parse_string(b, &mut i)
+}
+
 /// 跳过一个完整 JSON 值（字符串 / 对象 / 数组 / 字面量 / 数字）
 fn skip_value(b: &[u8], i: &mut usize) -> Option<()> {
     match *b.get(*i)? {
@@ -224,6 +236,16 @@ impl Settings {
                     }
                 }
                 "anim" => s.anim = raw == "true",
+                "iconTheme" => {
+                    // 字符串值：scan_object 给的是带引号的原始文本，先解出内容。
+                    // 只认 day / night，其余（含手改的乱值）一律回落 auto
+                    if let Some(v) = json_string(&raw) {
+                        s.icon_theme = match v.as_str() {
+                            "day" | "night" => v,
+                            _ => "auto".into(),
+                        };
+                    }
+                }
                 "cardScale" => {
                     if let Ok(n) = raw.parse::<i64>() {
                         s.card_scale = n.clamp(70, 130);
@@ -250,6 +272,7 @@ impl Settings {
             ("showHint".into(), self.show_hint.to_string()),
             ("wind".into(), self.wind.to_string()),
             ("anim".into(), self.anim.to_string()),
+            ("iconTheme".into(), format!("\"{}\"", self.icon_theme)),
             ("cardScale".into(), self.card_scale.to_string()),
             ("takeOver".into(), self.take_over.to_string()),
             ("clipboardWatch".into(), self.clipboard_watch.to_string()),
@@ -370,6 +393,25 @@ mod tests {
     }
 
     #[test]
+    fn icon_theme_defaults_auto_and_round_trips() {
+        // 老配置没有 iconTheme：按 auto（跟随系统），不能变成锁定某一档
+        assert_eq!(Settings::parse(r#"{"showLine":true}"#).icon_theme, "auto");
+        assert_eq!(Settings::default().icon_theme, "auto");
+        // 两个手动档要能写回再读回（托盘子菜单依赖这条）
+        for v in ["day", "night"] {
+            let s = Settings::parse(&format!(r#"{{"iconTheme":"{}"}}"#, v));
+            assert_eq!(s.icon_theme, v);
+            let out = s.to_json();
+            assert!(out.contains(&format!("\"iconTheme\": \"{}\"", v)));
+            assert_eq!(Settings::parse(&out).icon_theme, v);
+        }
+        // 手改乱值 / 类型不对：回落 auto，不 panic
+        assert_eq!(Settings::parse(r#"{"iconTheme":"sepia"}"#).icon_theme, "auto");
+        assert_eq!(Settings::parse(r#"{"iconTheme":42}"#).icon_theme, "auto");
+        assert_eq!(Settings::parse(r#"{"iconTheme":true}"#).icon_theme, "auto");
+    }
+
+    #[test]
     fn broken_json_falls_back_to_defaults() {
         assert_eq!(Settings::parse("{ not json"), Settings::default());
         assert_eq!(Settings::parse(""), Settings::default());
@@ -398,7 +440,7 @@ mod tests {
     fn formatting_matches_json_stringify_indent_2() {
         assert_eq!(
             Settings::default().to_json(),
-            "{\n  \"showLine\": true,\n  \"showHint\": true,\n  \"wind\": 2,\n  \"anim\": true,\n  \"cardScale\": 100,\n  \"takeOver\": true,\n  \"clipboardWatch\": true,\n  \"maxPegs\": 10,\n  \"firstRunDone\": false\n}"
+            "{\n  \"showLine\": true,\n  \"showHint\": true,\n  \"wind\": 2,\n  \"anim\": true,\n  \"iconTheme\": \"auto\",\n  \"cardScale\": 100,\n  \"takeOver\": true,\n  \"clipboardWatch\": true,\n  \"maxPegs\": 10,\n  \"firstRunDone\": false\n}"
         );
     }
 }

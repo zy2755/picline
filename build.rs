@@ -19,6 +19,8 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=installer/picline.rc");
     println!("cargo:rerun-if-changed=assets/icon.ico");
+    println!("cargo:rerun-if-changed=assets/icon-day.ico");
+    println!("cargo:rerun-if-changed=assets/icon-night.ico");
     println!("cargo:rerun-if-env-changed=TQ_RC");
     println!("cargo:rerun-if-env-changed=TQ_SKIP_RESOURCES");
 
@@ -49,11 +51,29 @@ fn main() {
 
     // rc.exe 对路径中的反斜杠敏感，统一转正斜杠并用绝对路径
     let icon_abs = icon.to_string_lossy().replace('\\', "/");
+    // 深浅色托盘图标缺失时回落到主图标：资源照样编得过，
+    // 只是两档长得一样（优雅降级，不让整个 VERSIONINFO 陪葬）
+    let day = root.join("assets").join("icon-day.ico");
+    let night = root.join("assets").join("icon-night.ico");
+    let day_abs = if day.is_file() {
+        day.to_string_lossy().replace('\\', "/")
+    } else {
+        println!("cargo:warning=缺少 assets/icon-day.ico，托盘日间档回落到主图标");
+        icon_abs.clone()
+    };
+    let night_abs = if night.is_file() {
+        night.to_string_lossy().replace('\\', "/")
+    } else {
+        println!("cargo:warning=缺少 assets/icon-night.ico，托盘夜间档回落到主图标");
+        icon_abs.clone()
+    };
     // 版本号只认 Cargo.toml（= 唯一事实来源），.rc 里写 @VERSION@ 占位
     let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_string());
     let text = match fs::read_to_string(&template) {
         Ok(s) => s
             .replace("@ICON_PATH@", &icon_abs)
+            .replace("@ICON_DAY_PATH@", &day_abs)
+            .replace("@ICON_NIGHT_PATH@", &night_abs)
             .replace("@VERSION@", &version),
         Err(e) => {
             println!("cargo:warning=读取 {template:?} 失败：{e}");

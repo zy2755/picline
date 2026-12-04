@@ -20,6 +20,8 @@ pub const WM_MOUSELEAVE: u32 = 0x02A3;
 pub const WM_SETCURSOR: u32 = 0x0020;
 pub const WM_HOTKEY: u32 = 0x0312;
 pub const WM_DISPLAYCHANGE: u32 = 0x007E;
+pub const WM_SETTINGCHANGE: u32 = 0x001A;
+pub const WM_THEMECHANGED: u32 = 0x031A;
 pub const WM_APP: u32 = 0x8000;
 pub const WM_APP_TRAY: u32 = WM_APP + 1;
 
@@ -51,6 +53,7 @@ pub const MOD_NOREPEAT: u32 = 0x4000;
 pub const VK_T: u32 = 0x54;
 
 pub const NIM_ADD: u32 = 0;
+pub const NIM_MODIFY: u32 = 1;
 pub const NIM_DELETE: u32 = 2;
 pub const NIF_ICON: u32 = 0x0002;
 pub const NIF_MESSAGE: u32 = 0x0001;
@@ -272,6 +275,9 @@ extern "system" {
     pub fn GetDC(h: isize) -> isize;
     pub fn ReleaseDC(h: isize, dc: isize) -> i32;
     pub fn LoadIconW(instance: isize, name: *const u16) -> isize;
+    /// 只销毁 LoadImageW(非 LR_SHARED) 得到的私有图标句柄；
+    /// LoadIconW 的共享系统图标不能销毁
+    pub fn DestroyIcon(icon: isize) -> i32;
     pub fn LoadImageW(
         instance: isize, name: *const u16, kind: u32, w: i32, h: i32, flags: u32,
     ) -> isize;

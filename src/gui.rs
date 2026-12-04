@@ -156,12 +156,16 @@ const ID_ANIM: u16 = 9;
 const ID_MAX_BASE: u16 = 100;
 const ID_WIND_BASE: u16 = 200;
 const ID_SCALE_BASE: u16 = 300;
+const ID_ICON_BASE: u16 = 400;
 /// 托盘里可选的相片张数（还要再受屏宽能放下多少张的限制）
 const MAX_PEG_CHOICES: [i64; 5] = [6, 8, 10, 12, 15];
 /// 微风档位：(值, 菜单文案)
 const WIND_CHOICES: [(i64, &str); 3] = [(0, "关（画面完全静止）"), (1, "轻"), (2, "标准")];
 /// 相片大小（百分比）。只缩放卡片本身与面板高度，边距不动。
 const SCALE_CHOICES: [(i64, &str); 3] = [(85, "小"), (100, "中（默认）"), (115, "大")];
+/// 托盘图标主题：(config 值, 菜单文案)。auto = 启动时读系统深浅色决定
+const ICON_CHOICES: [(&str, &str); 3] =
+    [("auto", "跟随系统（默认）"), ("day", "日间"), ("night", "夜间")];
 
 /// 真机验收专用：让注入器能干净地结束 GUI（不改变正常退出路径）
 const WM_APP_QUIT: u32 = WM_APP + 2;
@@ -264,6 +268,14 @@ struct App {
     displays: Vec<LineDisplay>,
     controller: isize,
     tray_added: bool,
+    /// 当前托盘图标句柄 + 是否私有（LoadImageW 非共享）。
+    /// 换图标时 NIM_MODIFY 成功后才 DestroyIcon 旧的，退出时 likewise，
+    /// 否则每切一次泄漏一个 GDI 句柄；共享系统图标则不能销毁
+    tray_icon: isize,
+    tray_icon_owned: bool,
+    /// 当前托盘实际挂着的变体（day/night）。系统主题广播来时先比它，
+    /// 没变就不重新加载图标，避免每次 WM_SETTINGCHANGE 都白换一遍
+    tray_mode: String,
     items: Vec<Item>,
     pegs: Vec<Peg>,
     core: CaptureCore,
@@ -1340,6 +1352,17 @@ fn tray_menu() -> isize {
         let t = wide(&format!("相片大小（当前 {}%）", a.cfg.card_scale));
         AppendMenuW(m, MF_POPUP, sub_scale as usize, t.as_ptr());
 
+        // 托盘图标：跟随系统 / 日间 / 夜间。切换立刻 NIM_MODIFY 换图标并写回配置
+        let sub_icon = CreatePopupMenu();
+        for (i, (v, label)) in ICON_CHOICES.iter().enumerate() {
+            let f = if a.cfg.icon_theme == *v { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let t = wide(label);
+            AppendMenuW(sub_icon, f, ID_ICON_BASE as usize + i, t.as_ptr());
+        }
+        let cur = ICON_CHOICES.iter().find(|(v, _)| *v == a.cfg.icon_theme).map(|(_, l)| *l).unwrap_or("跟随系统（默认）");
+        let t = wide(&format!("托盘图标（当前 {}）", cur));
+        AppendMenuW(m, MF_POPUP, sub_icon as usize, t.as_ptr());
+
         AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
         let f1 = if a.cfg.take_over { MF_STRING | MF_CHECKED } else { MF_STRING };
         let t = wide("接管截图文件夹(新截图移入收件箱)");
@@ -1367,6 +1390,13 @@ fn tray_menu() -> isize {
 }
 
 fn add_tray(hwnd: isize) {
+    let a = app();
+    let (res, file, mode) = tray_icon_spec(&a.cfg.icon_theme);
+    let (h, owned) = load_tray_icon(res, file);
+    a.tray_icon = h;
+    a.tray_icon_owned = owned;
+    a.tray_mode = mode.into();
+    trace::ev("icon_mode", mode);
     unsafe {
         let mut n: NotifyIconDataW = std::mem::zeroed();
         n.cb_size = std::mem::size_of::<NotifyIconDataW>() as u32;
@@ -1374,7 +1404,7 @@ fn add_tray(hwnd: isize) {
         n.u_id = 1;
         n.u_flags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         n.u_callback_message = WM_APP_TRAY;
-        n.h_icon = load_app_icon();
+        n.h_icon = h;
         let tip = wide("图墙 —— 截图,晾起来");
         for (i, c) in tip.iter().take(127).enumerate() {
             n.sz_tip[i] = *c;
@@ -1383,14 +1413,135 @@ fn add_tray(hwnd: isize) {
     }
 }
 
+/// 托盘子菜单改主题后即时换图标：NIM_MODIFY 只动 NIF_ICON，提示语等保持不变。
+/// 成功才替换句柄并销毁旧私有图标；失败则销毁新加载的，维持原状。
+fn update_tray_icon() {
+    let a = app();
+    let (res, file, mode) = tray_icon_spec(&a.cfg.icon_theme);
+    let (h, owned) = load_tray_icon(res, file);
+    if h == 0 {
+        return;
+    }
+    let ok = unsafe {
+        let mut n: NotifyIconDataW = std::mem::zeroed();
+        n.cb_size = std::mem::size_of::<NotifyIconDataW>() as u32;
+        n.h_wnd = a.controller;
+        n.u_id = 1;
+        n.u_flags = NIF_ICON;
+        n.h_icon = h;
+        Shell_NotifyIconW(NIM_MODIFY, &mut n) != 0
+    };
+    if ok {
+        let (old, old_owned) = (a.tray_icon, a.tray_icon_owned);
+        a.tray_icon = h;
+        a.tray_icon_owned = owned;
+        a.tray_mode = mode.into();
+        if old_owned && old != 0 {
+            unsafe { DestroyIcon(old) };
+        }
+        trace::ev("icon_mode", mode);
+        trace::ev("icon_switch", "ok");
+    } else {
+        if owned {
+            unsafe { DestroyIcon(h) };
+        }
+        trace::ev("icon_switch", "fail");
+    }
+}
+
 /// 与 installer/picline.rc 中的 `#define IDI_APP 101` 保持一致。
 /// `MAKEINTRESOURCE(101)` 在 Win32 里就是「把整数当字符串指针传」。
 const IDI_APP: u16 = 101;
+const IDI_APP_DAY: u16 = 102;
+const IDI_APP_NIGHT: u16 = 103;
 
-fn load_app_icon() -> isize {
+/// 读系统「任务栏/Shell 深浅色」：Personalize\SystemUsesLightTheme（DWORD，1=浅）。
+/// 托盘坐在任务栏上，所以跟 System 而不是 Apps 走。读不到（老系统/键缺失）
+/// 按深色处理 —— 与改造前的默认观感一致，静默回落不报错。
+fn system_light() -> bool {
+    let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let name = wide("SystemUsesLightTheme");
+    let mut hk: isize = 0;
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, KEY_QUERY_VALUE, &mut hk) != 0 {
+            return false;
+        }
+        let mut buf = [0u8; 4];
+        let mut len = buf.len() as u32;
+        let mut kind = 0u32;
+        let r = RegQueryValueExW(hk, name.as_ptr(), std::ptr::null_mut(), &mut kind, buf.as_mut_ptr(), &mut len);
+        RegCloseKey(hk);
+        r == 0 && kind == 4 /* REG_DWORD */ && len == 4 && u32::from_le_bytes(buf) != 0
+    }
+}
+
+/// 纯函数：配置档 + 系统深浅色 -> 最终变体。auto 以外一律锁定，便于单测。
+fn icon_variant(setting: &str, light: bool) -> &'static str {
+    match setting {
+        "day" => "day",
+        "night" => "night",
+        _ => if light { "day" } else { "night" },
+    }
+}
+
+/// 读消息 lParam 指向的宽字符串（WM_SETTINGCHANGE 的area名）。
+/// 跨进程发送时系统会代为 marshaling，本进程内指针有效；限长防野指针跑飞。
+fn lparam_wide_string(lp: isize) -> Option<String> {
+    if lp == 0 {
+        return None;
+    }
+    unsafe {
+        let p = lp as *const u16;
+        let mut v = Vec::new();
+        for i in 0..128 {
+            let c = *p.add(i);
+            if c == 0 {
+                break;
+            }
+            v.push(c);
+        }
+        String::from_utf16(&v).ok()
+    }
+}
+
+/// 只认「深浅色真的可能变了」的广播：WM_SETTINGCHANGE 且 area 为
+/// ImmersiveColorSet（Win10/11 切深浅色的 documented 信号），或经典 WM_THEMECHANGED。
+/// 环境变量、SPI 其它设置等海量 WM_SETTINGCHANGE 一律忽略。
+fn is_theme_change(msg: u32, lp: isize) -> bool {
+    msg == WM_THEMECHANGED
+        || (msg == WM_SETTINGCHANGE
+            && lparam_wide_string(lp).as_deref() == Some("ImmersiveColorSet"))
+}
+
+/// 系统主题广播到达：仅 auto 档跟随；解析结果与当前挂着的一致就直接返回，
+/// 不加载不 NIM_MODIFY。手动锁定 day/night 时系统怎么切都不动。
+fn refresh_tray_theme() {
+    let a = app();
+    if a.cfg.icon_theme != "auto" {
+        return;
+    }
+    let (_, _, mode) = tray_icon_spec("auto");
+    if mode == a.tray_mode {
+        return;
+    }
+    trace::ev("theme_follow", mode);
+    update_tray_icon();
+}
+
+/// 变体 -> (内嵌资源 id, 开发期回退文件名, trace 标签)
+fn tray_icon_spec(setting: &str) -> (u16, &'static str, &'static str) {
+    match icon_variant(setting, system_light()) {
+        "day" => (IDI_APP_DAY, "icon-day.ico", "day"),
+        _ => (IDI_APP_NIGHT, "icon-night.ico", "night"),
+    }
+}
+
+/// 加载托盘图标，返回 (句柄, 是否私有需 DestroyIcon)。
+/// 三级回落与改造前一致：内嵌资源 -> exe 旁/上级 assets 文件 -> 系统默认图标。
+fn load_tray_icon(res_id: u16, file: &str) -> (isize, bool) {
     // 托盘图标尺寸跟随系统 DPI：150% 缩放时 SM_CXSMICON = 24。
     // 之前写死 16，系统会把 16px 的图放大到 24px —— 边缘发虚，看着"糊"。
-    // assets/icon.ico 已备 16/20/24/32/40/48/64/128/256 九个尺寸，按需挑最接近的。
+    // assets 下的 ico 备 16/24/32/48/64 多个尺寸，按需挑最接近的。
     let (cx, cy) = unsafe {
         let w = GetSystemMetrics(49); // SM_CXSMICON
         let h = GetSystemMetrics(50); // SM_CYSMICON
@@ -1403,7 +1554,7 @@ fn load_app_icon() -> isize {
         let inst = GetModuleHandleW(std::ptr::null());
         let h = LoadImageW(
             inst,
-            IDI_APP as usize as *const u16,
+            res_id as usize as *const u16,
             IMAGE_ICON,
             cx,
             cy,
@@ -1411,13 +1562,13 @@ fn load_app_icon() -> isize {
         );
         if h != 0 {
             crate::trace::ev("icon_source", "resource");
-            return h;
+            return (h, true);
         }
     }
     // 2) 开发期回退：还没编资源 / 从源码树直接跑时，读旁边或上级的 ico
     let candidates = [
-        std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("assets/icon.ico"))),
-        std::env::current_exe().ok().and_then(|p| p.parent().and_then(|d| d.parent()).and_then(|d| d.parent()).map(|d| d.join("assets/icon.ico"))),
+        std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join(format!("assets/{}", file)))),
+        std::env::current_exe().ok().and_then(|p| p.parent().and_then(|d| d.parent()).and_then(|d| d.parent()).map(|d| d.join(format!("assets/{}", file)))),
     ];
     for c in candidates.into_iter().flatten() {
         if c.exists() {
@@ -1425,12 +1576,12 @@ fn load_app_icon() -> isize {
             let h = unsafe { LoadImageW(0, p.as_ptr(), IMAGE_ICON, cx, cy, 0x0010) }; // LR_LOADFROMFILE
             if h != 0 {
                 crate::trace::ev("icon_source", "file");
-                return h;
+                return (h, true);
             }
         }
     }
     crate::trace::ev("icon_source", "fallback");
-    unsafe { LoadIconW(0, IDI_APPLICATION as usize as *const u16) }
+    (unsafe { LoadIconW(0, IDI_APPLICATION as usize as *const u16) }, false)
 }
 
 fn monitor_enum(hmon: isize, _dc: isize, _rect: *mut Rect, data: isize) -> i32 {
@@ -2022,6 +2173,14 @@ extern "system" fn wnd_proc(hwnd: isize, msg: u32, wp: usize, lp: isize) -> isiz
             a.dirty = true;
             return 0;
         }
+        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+            // 二期：系统切深浅色时实时换托盘图标，不用重启。
+            // 消息循环是 GetMessageW 阻塞泵，广播自然送达，无需轮询。
+            if is_theme_change(msg, lp) {
+                refresh_tray_theme();
+            }
+            return 0;
+        }
         WM_DESTROY => {
             // 只有控制器窗口被销毁才退出。显示器窗口在 rebuild_displays()（切档位 / 换屏）
             // 里会被主动 DestroyWindow，若不分青红皂白就 PostQuit，切档位会直接把程序送走。
@@ -2323,6 +2482,12 @@ fn handle_command(id: u16) {
             a.dirty = true;
             trace::ev("card_scale", &pct.to_string());
         }
+        id if (ID_ICON_BASE..ID_ICON_BASE + ICON_CHOICES.len() as u16).contains(&id) => {
+            a.cfg.icon_theme = ICON_CHOICES[(id - ID_ICON_BASE) as usize].0.into();
+            persist_cfg(a);
+            update_tray_icon();
+            trace::ev("icon_theme", &a.cfg.icon_theme);
+        }
         id if (ID_WIND_BASE..ID_WIND_BASE + 100).contains(&id) => {
             a.cfg.wind = (id - ID_WIND_BASE) as i64;
             persist_cfg(a);
@@ -2431,6 +2596,9 @@ pub fn run(opts: GuiOptions) {
             displays: Vec::new(),
             controller,
             tray_added: false,
+            tray_icon: 0,
+            tray_icon_owned: false,
+            tray_mode: String::new(),
             items: Vec::new(),
             pegs: Vec::new(),
             core,
@@ -2513,6 +2681,10 @@ pub fn run(opts: GuiOptions) {
         n.h_wnd = controller;
         n.u_id = 1;
         Shell_NotifyIconW(NIM_DELETE, &mut n);
+        // 托盘已摘掉，私有图标句柄此刻释放才安全（共享系统图标不动）
+        if app().tray_icon_owned && app().tray_icon != 0 {
+            DestroyIcon(app().tray_icon);
+        }
     }
     for d in &app().displays {
         destroy_surface(&d.surface);
@@ -2522,6 +2694,33 @@ pub fn run(opts: GuiOptions) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn icon_variant_follows_system_only_in_auto() {
+        // auto：浅色任务栏 -> 日间浅色图标；深色任务栏 -> 夜间深色图标
+        assert_eq!(super::icon_variant("auto", true), "day");
+        assert_eq!(super::icon_variant("auto", false), "night");
+        // 手动锁定不受系统影响
+        assert_eq!(super::icon_variant("day", false), "day");
+        assert_eq!(super::icon_variant("night", true), "night");
+        // 乱值按 auto（settings 层已夹紧，这里双保险）
+        assert_eq!(super::icon_variant("sepia", true), "day");
+    }
+
+    #[test]
+    fn theme_change_filter_only_accepts_immersive_color_set() {
+        let imm = super::wide("ImmersiveColorSet");
+        let env = super::wide("Environment");
+        let lp_imm = imm.as_ptr() as isize;
+        let lp_env = env.as_ptr() as isize;
+        assert!(super::is_theme_change(super::WM_SETTINGCHANGE, lp_imm));
+        assert!(!super::is_theme_change(super::WM_SETTINGCHANGE, lp_env));
+        assert!(!super::is_theme_change(super::WM_SETTINGCHANGE, 0));
+        // 经典主题消息不看 lParam
+        assert!(super::is_theme_change(super::WM_THEMECHANGED, 0));
+        // 其它消息即便带同名 lParam 也不认
+        assert!(!super::is_theme_change(super::WM_TIMER, lp_imm));
+    }
+
     #[test]
     fn menu_hit_mapping() {
         // 分隔项是第 4 项，不响应点击
