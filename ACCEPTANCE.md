@@ -1199,3 +1199,39 @@ LoadImageW(inst, IDI_APP, IMAGE_ICON, cx, cy, 0)
 夹子下瓣覆盖白色相框、绳子从上瓣穿过、投影向右下、5 张相片排列一致无错位。
 
 `cargo test` 57/57、release 零警告。
+
+#### 8.24 v0.1.5 发版：托盘图标跟随系统深浅色（2026-12-04）
+
+**本版内容**
+
+1. **一期：启动检测主题选托盘图标**。读 `HKCU\...\Themes\Personalize\SystemUsesLightTheme`
+   （跟「系统」即任务栏走，不是「应用」）：浅色→日间（资源 102 / `assets/icon-day.ico`），
+   深色→夜间（103 / `icon-night.ico`），读不到按深色兜底。托盘新增「托盘图标」子菜单：
+   跟随系统（默认）/ 日间 / 夜间，写回 config 新键 `iconTheme`（auto/day/night，
+   非法值归 auto，旧配置无键按 auto，其余键原样保留）。图标三级来源兜底：
+   内嵌资源 → exe 旁 `assets/` → 系统共享图标；私有句柄 `DestroyIcon`，共享的不销毁。
+   日/夜 ICO 由用户提供的 日间/夜间.ico 重打包（保留 PNG 条目 16/24/32/48/64，画面不改）。
+2. **二期：运行中实时跟随**。`WM_SETTINGCHANGE`（lParam 宽字符串 == `ImmersiveColorSet`）
+   / `WM_THEMECHANGED` → `refresh_tray_theme`，`NIM_MODIFY` 原地换图标，无需重启；
+   `tray_mode` 去重，同主题广播不重复加载；手动锁定日间/夜间不受广播影响。零轮询。
+3. 一并带上 8.23 的新图标与夹子修复（v0.1.4 的 Release 附件是换图标之前的构建）。
+
+**验证**：`cargo test` 60/60（新增 icon_variant / theme_change_filter / iconTheme
+往返等测试）、release 零警告。隔离实例实测：14 次菜单切换 `icon_switch=ok`、
+GDI 12→12、退出干净；二期注册表翻转 + 定向广播：4 次真实跟随 ok、
+同主题与锁定态广播静默、GDI 增量 0、测后注册表还原。已部署到
+`%LOCALAPPDATA%\Programs\图墙\picline-core.exe`（哈希与验收二进制一致）。
+
+**产物**（`scripts/build-dist.sh`，`FileVersion`/`ProductVersion` 均为 0.1.5）
+
+| 产物 | 大小 | SHA256 |
+| --- | --- | --- |
+| `PicLine-0.1.5-win-x64-portable.exe` | 704,512 B（688 KB） | `ec6574ff3519c4b4dc8ad0e634dc7faa7f45dc2eb996eeb21f5b74be72f7752a` |
+| `PicLine-0.1.5-win-x64-setup.exe` | 664,090 B（649 KB） | `db35f061ee13d70e81cf10e63004df1a4771cdcd03658d67c0a4f03eb54aab25` |
+| `PicLine-0.1.5-win-x64-portable.zip` | 260,954 B（255 KB） | `3d55783b9b145a53f799c24df634963d035ebb3eabc16139a551431e8153282a` |
+
+**同步更新的引用**：`README.md` 三行下载表（含体积）、`docs/index.html`
+（两个下载链接、`ver-note`、SHA256 段与哈希、`sz` 体积、5 处 632→688 KB）、
+`scripts/record-demo.py` 里写死的便携版文件名。
+
+git tag `v0.1.5`，Release 附三件套 + `SHA256SUMS.txt`。
