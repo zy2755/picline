@@ -1365,3 +1365,9 @@ trace `about_link=https://github.com/zy2755/picline`；点「确定」→ 窗口
 
 git tag `v0.1.7`，Release 附三件套 + `SHA256SUMS.txt`。
 
+**本机部署实测**（19:11）：`%LOCALAPPDATA%\Programs\图墙\picline-core.exe` 由 0.1.6
+（`65240EF4…`）换成 0.1.7（`052A4383…`，与产物逐字节一致）。退出仍走 `WM_COMMAND(7)` 优雅退出，
+退出后文件句柄约 1~2 秒才释放，这次覆盖加了 20 次 × 400ms 重试而不是靠固定 sleep；旧 exe 备份在
+`%TEMP%\picline-0.1.6-backup.exe`。新实例由 explorer 拉起：单实例、5 线程、18.4 MB。
+线上侧已复核：Release 页面 200、便携版直链 200 且 713,728 字节一致、GitHub Pages 三处 `v0.1.7`。
+
