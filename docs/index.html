@@ -4,41 +4,47 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>图墙 · PicLine — 截图，晾起来</title>
-<meta name="description" content="图墙把截图挂到屏幕顶端的一根晾衣绳上：指针往上一搭就滑下来，单击复制，拖进任何窗口。Rust + Win32 原生实现，单文件 697 KB、常驻 32 MB、一个进程，不联网、无统计。">
+<meta name="description" content="图墙把截图夹到屏幕顶端的晾衣绳上：指针往上一搭就滑下来，单击复制、拖进任何窗口、拖进回收站丢弃。Rust + Win32 原生实现，单文件 697 KB、常驻 32 MB、1 个进程，不联网、无账号、无统计。">
 <meta name="color-scheme" content="dark">
 <meta property="og:type" content="website">
 <meta property="og:title" content="图墙 · PicLine — 截图，晾起来">
 <meta property="og:description" content="截图不再落到桌面，而是夹在屏幕顶端的一根绳上。697 KB 单文件，32 MB 内存，一个进程。">
 <meta property="og:image" content="demo.gif">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231b2531'/%3E%3Cpath d='M4 11h24' stroke='%23c89a66' stroke-width='1.6'/%3E%3Crect x='9' y='11' width='6' height='7' fill='%23c89a66'/%3E%3Crect x='6' y='18' width='12' height='9' rx='1.2' fill='%23f4ecdd'/%3E%3Crect x='8' y='20' width='8' height='4.6' fill='%232a3441'/%3E%3C/svg%3E">
+<noscript><style>.reveal{opacity:1!important;transform:none!important}</style></noscript>
 <style>
-  /* ---- 配色直接取自演示图：深蓝底 + 奶白相框 + 木夹子 + 光标蓝 ---- */
+  /* ===== 品牌配色：深蓝夜色 + 奶白相框 + 木夹子 ===== */
   :root{
-    --bg:#141c25;
+    --bg:#121a23;
     --bg-2:#1b2531;
-    --panel:#212c39;
+    --panel:#202b38;
     --panel-2:#26323f;
     --line:rgba(255,255,255,.09);
-    --line-2:rgba(255,255,255,.16);
+    --line-2:rgba(255,255,255,.17);
     --ink:#e9eff6;
     --muted:#9db0c2;
-    --dim:#7a8c9e;
+    --dim:#75879a;
     --cream:#f4ecdd;
     --wood:#c89a66;
+    --wood-2:#a97e4f;
     --accent:#5aa9f6;
     --good:#7fd1b9;
-    --radius:14px;
-    --maxw:1080px;
-    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei UI","Microsoft YaHei",
-           -apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+    --bad:#e8896b;
+    --radius:16px;
+    --maxw:1100px;
+    /* 不引外部 webfont：断网、内网、Pages 抽风时都以系统字体为准 */
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei UI","Microsoft YaHei",-apple-system,"Segoe UI",Roboto,sans-serif;
+    --serif:Georgia,"Songti SC","SimSun",serif;
     --mono:ui-monospace,"Cascadia Mono","SF Mono",Consolas,"Liberation Mono",monospace;
   }
   *{box-sizing:border-box}
-  html{-webkit-text-size-adjust:100%}
+  html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
   body{
     margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
-    line-height:1.65;font-size:16px;-webkit-font-smoothing:antialiased;
-    background-image:radial-gradient(1200px 600px at 50% -10%,#22303f 0%,transparent 70%);
+    line-height:1.7;font-size:16px;-webkit-font-smoothing:antialiased;
+    background-image:
+      radial-gradient(1100px 520px at 50% -8%,#22303f 0%,transparent 70%),
+      radial-gradient(900px 500px at 90% 30%,rgba(90,169,246,.05) 0%,transparent 65%);
     background-repeat:no-repeat;
   }
   a{color:var(--accent);text-decoration:none}
@@ -47,668 +53,1093 @@
   ::selection{background:rgba(90,169,246,.32)}
   :focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
   .wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px}
-
-  /* ---------------- 顶部 ---------------- */
-  header.nav{
-    position:sticky;top:0;z-index:50;
-    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-    background:rgba(20,28,37,.78);border-bottom:1px solid var(--line);
+  kbd{
+    font-family:var(--mono);font-size:.84em;padding:2px 7px;border-radius:5px;color:var(--ink);
+    background:var(--panel-2);border:1px solid var(--line-2);border-bottom-width:2px;white-space:nowrap;
   }
-  .nav-in{display:flex;align-items:center;gap:20px;height:58px}
-  .brand{display:flex;align-items:center;gap:9px;color:var(--ink);font-weight:700;letter-spacing:.5px}
+  code{
+    font-family:var(--mono);font-size:.88em;background:rgba(255,255,255,.06);
+    border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:var(--cream);
+  }
+
+  /* ===== 吸顶导航 ===== */
+  header.nav{
+    position:sticky;top:0;z-index:60;
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+    background:rgba(18,26,35,.8);border-bottom:1px solid var(--line);
+  }
+  .nav-in{display:flex;align-items:center;gap:20px;height:60px}
+  .brand{display:flex;align-items:center;gap:10px;color:var(--ink);font-weight:700;letter-spacing:.5px}
   .brand:hover{text-decoration:none}
   .brand svg{flex:none}
-  .brand small{color:var(--dim);font-weight:500;font-size:12px;letter-spacing:0;padding-left:2px}
+  .brand small{color:var(--dim);font-weight:500;font-size:12px}
   .nav nav{margin-left:auto;display:flex;align-items:center;gap:22px;font-size:14px}
   .nav nav a{color:var(--muted)}
   .nav nav a:hover{color:var(--ink);text-decoration:none}
   .nav .ghost{
-    border:1px solid var(--line-2);border-radius:999px;padding:6px 14px;color:var(--ink);
+    border:1px solid var(--line-2);border-radius:999px;padding:6px 15px;color:var(--ink);
     display:inline-flex;align-items:center;gap:7px;transition:border-color .16s,background .16s;
   }
-  .nav .ghost:hover{border-color:var(--wood);background:rgba(200,154,102,.09)}
-  @media (max-width:720px){
-    .nav nav a:not(.ghost){display:none}
-  }
+  .nav .ghost:hover{border-color:var(--wood);background:rgba(200,154,102,.1)}
+  @media (max-width:800px){.nav nav a:not(.ghost){display:none}}
 
-  /* ---------------- 首屏 ---------------- */
-  .hero{padding:64px 0 8px;text-align:center}
+  /* ===== 首屏 ===== */
+  .hero{padding:64px 0 10px;text-align:center}
   .eyebrow{
-    display:inline-flex;align-items:center;gap:8px;font-size:12.5px;letter-spacing:.12em;
-    color:var(--muted);text-transform:uppercase;border:1px solid var(--line);
-    padding:6px 13px;border-radius:999px;background:rgba(255,255,255,.02);margin:0 0 22px;
+    display:inline-flex;align-items:center;gap:8px;font-size:12.5px;letter-spacing:.14em;
+    color:var(--muted);border:1px solid var(--line);
+    padding:6px 14px;border-radius:999px;background:rgba(255,255,255,.02);margin:0 0 24px;
   }
-  .eyebrow b{color:var(--cream);font-weight:600;letter-spacing:.04em}
+  .eyebrow b{color:var(--cream);font-weight:600;letter-spacing:.05em}
   h1{
-    font-size:clamp(38px,7vw,68px);line-height:1.1;margin:0 0 18px;letter-spacing:-.02em;
-    font-weight:800;
+    font-size:clamp(40px,7.4vw,72px);line-height:1.12;margin:0 0 18px;letter-spacing:-.02em;
+    font-weight:900;
   }
-  h1 em{
-    font-style:normal;position:relative;color:var(--cream);white-space:nowrap;
-  }
+  h1 em{font-style:normal;position:relative;color:var(--cream);white-space:nowrap}
   h1 em::after{
-    content:"";position:absolute;left:-2px;right:-2px;bottom:.02em;height:.055em;
-    background:var(--wood);opacity:.72;border-radius:2px;z-index:-1;
+    content:"";position:absolute;left:-2px;right:-2px;bottom:.03em;height:.06em;
+    background:var(--wood);opacity:.75;border-radius:2px;z-index:-1;
   }
-  .lede{
-    max-width:640px;margin:0 auto;color:var(--muted);font-size:clamp(15px,2.2vw,17.5px);
-  }
+  .lede{max-width:660px;margin:0 auto;color:var(--muted);font-size:clamp(15px,2.2vw,17.5px)}
   .lede b{color:var(--ink);font-weight:600}
-  kbd{
-    font-family:var(--mono);font-size:.84em;padding:2px 6px;border-radius:5px;color:var(--ink);
-    background:var(--panel-2);border:1px solid var(--line-2);border-bottom-width:2px;white-space:nowrap;
-  }
-
-  .cta{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;align-items:center;margin:30px 0 14px}
+  .cta{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;align-items:center;margin:30px 0 12px}
   .btn{
-    display:inline-flex;align-items:center;gap:10px;padding:12px 20px;border-radius:10px;
-    font-weight:650;font-size:15px;border:1px solid var(--line-2);color:var(--ink);
-    background:var(--panel);transition:transform .12s,border-color .16s,background .16s;
+    display:inline-flex;align-items:center;gap:10px;padding:13px 22px;border-radius:11px;
+    font-weight:700;font-size:15px;border:1px solid var(--line-2);color:var(--ink);
+    background:var(--panel);transition:transform .12s,border-color .16s,background .16s;cursor:pointer;
   }
   .btn:hover{text-decoration:none;border-color:var(--wood);background:var(--panel-2)}
   .btn:active{transform:translateY(1px)}
-  .btn .sz{
-    font-size:12px;font-weight:500;color:var(--dim);font-variant-numeric:tabular-nums;
-  }
+  .btn .sz{font-size:12px;font-weight:500;color:var(--dim);font-variant-numeric:tabular-nums}
   .btn.primary{
     background:var(--cream);color:#1b232c;border-color:var(--cream);
-    box-shadow:0 6px 22px rgba(244,236,221,.13);
+    box-shadow:0 6px 24px rgba(244,236,221,.14);
   }
   .btn.primary:hover{background:#fff;border-color:#fff}
   .btn.primary .sz{color:#6b6152}
-  .aside-link{font-size:14px;color:var(--muted);margin-left:4px}
-  .hint{color:var(--dim);font-size:13px;margin:0 auto;max-width:600px}
-  .hint a{color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+  .hint{color:var(--dim);font-size:13px;margin:0 auto;max-width:620px}
 
-  /* 首屏配图：做成“桌面截图”的质感 */
+  /* ===== 互动晾衣绳舞台 ===== */
   .stage{
-    margin:44px auto 0;position:relative;border-radius:16px;overflow:hidden;
-    border:1px solid var(--line-2);background:var(--bg-2);
-    box-shadow:0 30px 70px -30px rgba(0,0,0,.9),0 0 0 1px rgba(0,0,0,.4) inset;
+    position:relative;margin:34px auto 0;max-width:980px;height:300px;
+    border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;
+    background:linear-gradient(180deg,#1d2836 0%,#16202b 58%,#131c26 100%);
+    cursor:default;
   }
-  .stage img{width:100%;height:auto}
-  .stage figcaption{
-    position:absolute;right:12px;bottom:10px;font-size:11.5px;color:#cfdae5;
-    background:rgba(15,22,30,.72);border:1px solid var(--line);padding:3px 9px;border-radius:999px;
-    backdrop-filter:blur(6px);
+  .stage .desktop{
+    position:absolute;inset:0;opacity:.5;pointer-events:none;
+    background-image:
+      radial-gradient(420px 220px at 18% 88%,rgba(90,169,246,.12),transparent 70%),
+      radial-gradient(420px 220px at 84% 90%,rgba(200,154,102,.10),transparent 70%);
   }
-  @media (max-width:640px){ .stage figcaption{display:none} }
+  .stage .fakewin{
+    position:absolute;left:6%;bottom:8%;width:34%;height:52%;border-radius:10px;
+    background:rgba(255,255,255,.035);border:1px solid var(--line);pointer-events:none;
+  }
+  .stage .fakewin::before{
+    content:"";position:absolute;left:10px;top:10px;width:44px;height:8px;border-radius:4px;
+    background:rgba(255,255,255,.12);
+  }
+  .stage .fakewin::after{
+    content:"";position:absolute;left:10px;top:30px;right:14px;bottom:12px;border-radius:6px;
+    background:repeating-linear-gradient(180deg,rgba(255,255,255,.06) 0 7px,transparent 7px 18px);
+  }
+  .stage .fakewin.w2{left:auto;right:6%;width:40%;height:44%}
+  .rope{position:absolute;left:-2%;right:-2%;top:26px;height:60px;pointer-events:none}
+  .rope svg{width:100%;height:100%;display:block}
+  .line-group{
+    position:absolute;left:0;right:0;top:0;height:250px;
+    transform:translateY(-196px);transition:transform .55s cubic-bezier(.22,.9,.3,1.04);
+    will-change:transform;
+  }
+  .stage.open .line-group{transform:translateY(0)}
+  .frames{
+    position:absolute;left:0;right:0;top:44px;display:flex;justify-content:center;gap:34px;
+    padding:0 30px;
+  }
+  .photo{
+    position:relative;width:132px;flex:none;background:var(--cream);border-radius:5px;
+    padding:7px 7px 20px;box-shadow:0 14px 30px rgba(0,0,0,.45);
+    transform-origin:50% -14px;animation:sway 5.2s ease-in-out infinite;
+    cursor:pointer;transition:transform .18s;
+  }
+  .photo:hover{animation-play-state:paused;transform:scale(1.05) rotate(0deg)!important;z-index:3}
+  .photo:nth-child(2){animation-delay:-1.3s;animation-duration:6s}
+  .photo:nth-child(3){animation-delay:-2.4s;animation-duration:5.6s}
+  .photo:nth-child(4){animation-delay:-.7s;animation-duration:6.4s}
+  .photo:nth-child(5){animation-delay:-3.2s;animation-duration:5s}
+  @keyframes sway{
+    0%,100%{transform:rotate(-2.1deg)}
+    50%{transform:rotate(2.3deg)}
+  }
+  .peg{
+    position:absolute;left:50%;top:-15px;width:12px;height:26px;margin-left:-6px;
+    background:linear-gradient(180deg,var(--wood) 0%,var(--wood-2) 100%);
+    border-radius:3px 3px 2px 2px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.18);
+  }
+  .peg::after{content:"";position:absolute;left:2px;right:2px;top:9px;height:2px;background:rgba(0,0,0,.25)}
+  .shot{height:84px;border-radius:2px;overflow:hidden;position:relative}
+  .shot.s1{background:linear-gradient(135deg,#2b3a4d,#1c2836)}
+  .shot.s1::before{
+    content:"";position:absolute;left:8px;top:10px;right:30px;bottom:12px;border-radius:4px;
+    background:repeating-linear-gradient(180deg,rgba(127,209,185,.5) 0 4px,transparent 4px 12px);
+  }
+  .shot.s2{background:linear-gradient(160deg,#3a4a63,#22304a)}
+  .shot.s2::before{
+    content:"";position:absolute;left:10px;top:12px;width:62%;height:16px;border-radius:8px 8px 8px 2px;
+    background:rgba(90,169,246,.55);
+  }
+  .shot.s2::after{
+    content:"";position:absolute;right:10px;top:38px;width:56%;height:16px;border-radius:8px 8px 2px 8px;
+    background:rgba(244,236,221,.6);
+  }
+  .shot.s3{background:linear-gradient(180deg,#e8a87c 0%,#c96f6f 55%,#5d4a72 100%)}
+  .shot.s3::before{
+    content:"";position:absolute;left:0;right:0;bottom:0;height:34%;
+    background-color:#2a2438;
+    clip-path:polygon(0 62%,18% 30%,36% 58%,55% 18%,74% 52%,100% 26%,100% 100%,0 100%);
+  }
+  .shot.s4{background:#1a222d}
+  .shot.s4::before{
+    content:"";position:absolute;left:10px;right:10px;bottom:12px;height:52px;
+    background:repeating-linear-gradient(90deg,rgba(90,169,246,.65) 0 10px,transparent 10px 20px);
+    clip-path:polygon(0 70%,12% 70%,12% 40%,26% 40%,26% 58%,40% 58%,40% 22%,54% 22%,54% 48%,68% 48%,68% 10%,82% 10%,82% 34%,100% 34%,100% 100%,0 100%);
+  }
+  .shot.s5{background:linear-gradient(135deg,#20303e,#182430)}
+  .shot.s5::before{
+    content:"";position:absolute;left:8px;top:10px;right:8px;bottom:10px;border-radius:4px;
+    background:repeating-linear-gradient(180deg,rgba(200,154,102,.55) 0 3px,transparent 3px 11px);
+  }
+  .photo .cap{
+    position:absolute;left:0;right:0;bottom:3px;text-align:center;
+    font-size:9.5px;color:#8a7f6c;font-family:var(--mono);letter-spacing:.02em;
+  }
+  .stage .tip{
+    position:absolute;left:0;right:0;bottom:12px;text-align:center;font-size:12.5px;color:var(--dim);
+    pointer-events:none;transition:opacity .3s;
+  }
+  .stage.open .tip{opacity:0}
+  .stage .topline{
+    position:absolute;left:22%;right:22%;top:0;height:3px;border-radius:0 0 3px 3px;
+    background:linear-gradient(90deg,transparent,var(--wood),transparent);opacity:.9;
+  }
+  .toast{
+    position:fixed;left:50%;bottom:34px;transform:translate(-50%,20px);z-index:99;
+    background:var(--cream);color:#1b232c;font-weight:700;font-size:14px;
+    padding:10px 20px;border-radius:999px;box-shadow:0 10px 30px rgba(0,0,0,.4);
+    opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;
+    display:flex;align-items:center;gap:8px;
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  @media (max-width:860px){
+    .frames{gap:18px}
+    .photo{width:104px}
+    .photo:nth-child(5){display:none}
+    .shot{height:66px}
+  }
+  @media (max-width:560px){
+    .stage{height:250px}
+    .photo{width:88px;padding:5px 5px 16px}
+    .photo:nth-child(4){display:none}
+    .shot{height:56px}
+    .line-group{transform:translateY(-206px)}
+  }
 
-  /* ---------------- 四格硬指标 ---------------- */
+  /* ===== 数据横带 ===== */
   .stats{
-    display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin:30px 0 0;
-    border:1px solid var(--line);border-radius:12px;overflow:hidden;background:rgba(255,255,255,.015);
+    display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);
+    border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;margin:44px 0 0;
   }
-  .stats div{padding:20px 14px;text-align:center;border-left:1px solid var(--line)}
-  .stats div:first-child{border-left:0}
-  .stats b{
-    display:block;font-size:clamp(22px,3.4vw,29px);font-weight:800;letter-spacing:-.02em;
-    font-variant-numeric:tabular-nums;color:var(--cream);
-  }
-  .stats span{display:block;font-size:12.5px;color:var(--dim);margin-top:3px}
-  @media (max-width:600px){
-    .stats{grid-template-columns:repeat(2,1fr)}
-    .stats div:nth-child(3){border-left:0}
-    .stats div:nth-child(n+3){border-top:1px solid var(--line)}
-  }
+  .stat{background:var(--bg-2);padding:22px 18px;text-align:center;display:flex;flex-direction:column;gap:2px}
+  .stat b{font-size:clamp(24px,3.6vw,34px);font-weight:900;color:var(--cream);font-variant-numeric:tabular-nums;line-height:1.2}
+  .stat b i{font-style:normal;font-size:.5em;font-weight:700;color:var(--wood);margin-left:2px}
+  .stat span{font-size:13px;color:var(--dim)}
+  @media (max-width:640px){.stats{grid-template-columns:repeat(2,1fr)}}
 
-  /* ---------------- 区块通用 ---------------- */
-  section{padding:74px 0}
-  .sec-head{display:flex;align-items:center;gap:12px;margin:0 0 10px}
-  .sec-head svg{flex:none}
-  h2{font-size:clamp(23px,3.6vw,31px);margin:0;letter-spacing:-.01em;font-weight:750}
-  .sec-sub{color:var(--muted);margin:0 0 34px;max-width:640px}
-  hr.rope{border:0;height:1px;background:var(--line);margin:0}
+  /* ===== 通用节 ===== */
+  section{padding:74px 0 6px}
+  .sec-head{max-width:720px;margin:0 0 34px}
+  .sec-head.center{margin-left:auto;margin-right:auto;text-align:center}
+  .kicker{
+    display:inline-flex;align-items:center;gap:8px;font-size:12.5px;letter-spacing:.16em;
+    color:var(--wood);font-weight:700;margin:0 0 10px;
+  }
+  .kicker::before{content:"";width:22px;height:2px;background:var(--wood);border-radius:2px}
+  .sec-head.center .kicker::before{display:none}
+  h2{font-size:clamp(26px,4.4vw,38px);line-height:1.25;margin:0 0 12px;font-weight:900;letter-spacing:-.01em}
+  .sec-head p{color:var(--muted);margin:0;font-size:15.5px}
+  .sec-head p b{color:var(--ink)}
 
-  /* ---------------- 三步 ---------------- */
-  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:26px}
-  .step{
-    background:var(--cream);color:#20272f;border-radius:10px;padding:16px 16px 18px;
-    box-shadow:0 16px 34px -18px rgba(0,0,0,.85);
-    transform:rotate(-.5deg);
-  }
-  .step:nth-child(2){transform:rotate(.45deg)}
-  .step:nth-child(3){transform:rotate(-.3deg)}
-  .step .shot{
-    background:#1b2531;border-radius:6px;padding:20px 14px;display:flex;align-items:center;
-    justify-content:center;min-height:104px;margin-bottom:14px;
-  }
-  .step h3{margin:0 0 5px;font-size:16.5px;color:#1b222a;letter-spacing:0}
-  .step p{margin:0;font-size:13.5px;color:#4b5560;line-height:1.6}
-  .step code{font-family:var(--mono);font-size:12px;background:rgba(0,0,0,.07);padding:1px 5px;border-radius:4px}
-  @media (max-width:820px){
-    .steps{grid-template-columns:1fr;gap:18px}
-    .step{transform:none!important}
-  }
+  .reveal{opacity:0;transform:translateY(22px);transition:opacity .6s ease,transform .6s ease}
+  .reveal.in{opacity:1;transform:none}
 
-  /* ---------------- 对比 ---------------- */
-  .compare{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:34px}
-  @media (max-width:760px){ .compare{grid-template-columns:1fr} }
+  /* ===== 演示 GIF ===== */
+  .demo-frame{
+    border:1px solid var(--line-2);border-radius:var(--radius);overflow:hidden;
+    box-shadow:0 24px 60px rgba(0,0,0,.4);background:var(--bg-2);
+  }
+  .demo-frame .bar{
+    display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);
+    background:var(--panel);
+  }
+  .demo-frame .bar i{width:10px;height:10px;border-radius:50%;background:var(--line-2)}
+  .demo-frame .bar i:first-child{background:rgba(232,137,107,.7)}
+  .demo-frame .bar i:nth-child(2){background:rgba(200,154,102,.7)}
+  .demo-frame .bar i:nth-child(3){background:rgba(127,209,185,.7)}
+  .demo-frame .bar span{margin-left:8px;font-size:12.5px;color:var(--dim);font-family:var(--mono)}
+  .demo-cap{text-align:center;color:var(--dim);font-size:13.5px;margin:14px 0 0}
+
+  /* ===== 亮点卡片 ===== */
+  .grid4{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+  @media (max-width:760px){.grid4{grid-template-columns:1fr}}
   .card{
-    border:1px solid var(--line);border-radius:var(--radius);padding:22px 22px 18px;
-    background:linear-gradient(180deg,rgba(255,255,255,.03),rgba(255,255,255,0));
+    background:var(--bg-2);border:1px solid var(--line);border-radius:var(--radius);
+    padding:26px 26px 24px;transition:border-color .2s,transform .2s;
   }
-  .card.bad{border-color:rgba(255,255,255,.07);opacity:.92}
-  .card.good{border-color:rgba(127,209,185,.34);background:linear-gradient(180deg,rgba(127,209,185,.07),rgba(255,255,255,0))}
-  .card .tag{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-  .card.good .tag{color:var(--good)}
-  .card .big{
-    font-size:clamp(26px,4.6vw,36px);font-weight:800;margin:8px 0 2px;letter-spacing:-.02em;
-    font-variant-numeric:tabular-nums;line-height:1.15;
+  .card:hover{border-color:rgba(200,154,102,.45);transform:translateY(-3px)}
+  .card .ico{
+    width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;
+    background:rgba(200,154,102,.13);border:1px solid rgba(200,154,102,.3);margin-bottom:16px;
   }
-  .card .big small{font-size:.5em;font-weight:600;color:var(--muted);letter-spacing:0}
-  .card .sub{font-size:13px;color:var(--muted)}
-  .card.good .big{color:var(--cream)}
+  .card h3{margin:0 0 8px;font-size:18.5px;font-weight:700;display:flex;align-items:center;gap:8px}
+  .card p{margin:0;color:var(--muted);font-size:14.5px}
+  .card p b{color:var(--cream);font-weight:600}
 
+  /* ===== 三步 ===== */
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  @media (max-width:820px){.steps{grid-template-columns:1fr}}
+  .step{
+    background:var(--bg-2);border:1px solid var(--line);border-radius:var(--radius);
+    padding:22px 22px 24px;text-align:center;
+  }
+  .step .art{height:88px;display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+  .step h3{margin:0 0 8px;font-size:17px;font-weight:700}
+  .step p{margin:0;color:var(--muted);font-size:14px}
+  .step .n{
+    display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;
+    border-radius:50%;background:rgba(200,154,102,.16);border:1px solid rgba(200,154,102,.4);
+    color:var(--wood);font-size:12px;font-weight:800;font-family:var(--mono);margin-right:8px;
+  }
+
+  /* ===== 手势表 ===== */
+  .gest{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--bg-2)}
   table{width:100%;border-collapse:collapse;font-size:14.5px}
-  /* 表格在窄屏会撑破页面：min-content 比视口还宽，整页跟着横向滚动。
-     这里让表格自己滚，别让 <body> 溢出去。 */
-  .tbl{border:1px solid var(--line);border-radius:12px;overflow-x:auto;-webkit-overflow-scrolling:touch}
-  .tbl table{min-width:560px}
-  th,td{padding:12px 16px;text-align:left;border-bottom:1px solid var(--line)}
-  thead th{background:rgba(255,255,255,.03);font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600}
-  tbody tr:last-child td{border-bottom:0}
-  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
-  .down{color:var(--good);font-weight:650}
-  /* 窄屏放不下四列：收掉 Electron 那一列（上方对比卡已经写了 416 vs 32），
-     留 场景 / 本项目 / 降幅 三列，正好铺满，也不用横向滚动。 */
-  @media (max-width:760px){
-    .tbl table{min-width:0}
-    .tbl th:nth-child(2),.tbl td:nth-child(2){display:none}
-    .tbl th,.tbl td{padding:10px 11px;font-size:13px}
-  }
-  .tbl-note{font-size:12.5px;color:var(--dim);margin:12px 2px 0}
+  th,td{padding:13px 20px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+  th{background:var(--panel);color:var(--muted);font-weight:600;font-size:13px;letter-spacing:.06em}
+  tr:last-child td{border-bottom:none}
+  td:first-child{width:46%;color:var(--ink)}
+  td:last-child{color:var(--muted)}
+  td b{color:var(--cream);font-weight:700}
+  tr:hover td{background:rgba(255,255,255,.02)}
+  @media (max-width:640px){th,td{padding:11px 14px}td:first-child{width:52%}}
 
-  /* ---------------- 手势 ---------------- */
-  .gest{display:grid;grid-template-columns:1fr 1fr;gap:10px 30px;margin:0;padding:0;list-style:none}
-  .gest li{
-    display:flex;gap:14px;align-items:baseline;padding:11px 0;border-bottom:1px dashed var(--line);
-    font-size:14.5px;
+  /* ===== 双通道 ===== */
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media (max-width:760px){.grid2{grid-template-columns:1fr}}
+  .flow{
+    display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;
+    font-size:12.5px;font-family:var(--mono);color:var(--muted);
   }
-  .gest .k{
-    flex:none;min-width:132px;color:var(--cream);font-weight:650;
+  .flow .node{
+    background:var(--panel-2);border:1px solid var(--line-2);border-radius:8px;padding:5px 10px;
+    display:inline-flex;align-items:center;
   }
-  .gest .v{color:var(--muted)}
-  @media (max-width:760px){
-    .gest{grid-template-columns:1fr}
-    .gest .k{min-width:112px}
+  .flow .arr{color:var(--wood);font-weight:700}
+  .note-strip{
+    margin-top:18px;border:1px dashed rgba(127,209,185,.4);background:rgba(127,209,185,.06);
+    border-radius:12px;padding:14px 18px;color:var(--muted);font-size:14px;
+    display:flex;gap:10px;align-items:flex-start;
   }
+  .note-strip svg{flex:none;margin-top:3px}
 
-  /* ---------------- 它不是什么 ---------------- */
-  .nots{
-    display:grid;grid-template-columns:repeat(3,1fr);gap:10px;
-    margin:0 0 22px;padding:0;list-style:none;
+  /* ===== 性能对比 ===== */
+  .perf-panel{background:var(--bg-2);border:1px solid var(--line);border-radius:var(--radius);padding:30px 30px 26px}
+  .perf-row{margin-bottom:26px}
+  .perf-row:last-of-type{margin-bottom:8px}
+  .perf-label{display:flex;align-items:baseline;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+  .perf-label b{font-size:15px;font-weight:700}
+  .perf-label span{font-size:12.5px;color:var(--dim)}
+  .bar-line{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+  .bar-line .who{width:150px;flex:none;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px}
+  .bar-track{flex:1;height:22px;background:rgba(255,255,255,.04);border-radius:6px;overflow:hidden}
+  .bar-fill{
+    height:100%;width:0;border-radius:6px;transition:width 1.2s cubic-bezier(.25,.8,.3,1);
+    display:flex;align-items:center;justify-content:flex-end;min-width:0;
   }
-  @media (max-width:760px){ .nots{grid-template-columns:repeat(2,1fr)} }
-  .nots li{
-    border:1px solid var(--line);border-radius:10px;padding:11px 14px;font-size:14px;color:var(--muted);
-    background:rgba(255,255,255,.015);
+  .bar-fill.old{background:linear-gradient(90deg,#7e5a4a,var(--bad))}
+  .bar-fill.new{background:linear-gradient(90deg,#3f7d6d,var(--good))}
+  .bar-val{width:130px;flex:none;font-size:13px;font-family:var(--mono);color:var(--ink);font-variant-numeric:tabular-nums}
+  .bar-val small{color:var(--dim)}
+  @media (max-width:640px){
+    .bar-line .who{width:96px;font-size:12px}
+    .bar-val{width:96px;font-size:11.5px}
+    .perf-panel{padding:22px 16px}
   }
-  .nots li::before{content:"✕";color:var(--dim);margin-right:9px;font-weight:700}
-  .not-to{
-    border-left:2px solid var(--wood);padding:2px 0 2px 16px;color:var(--ink);max-width:720px;
+  .perf-foot{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+  .chip{
+    display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);
+    border:1px solid var(--line);border-radius:999px;padding:6px 13px;background:rgba(255,255,255,.02);
   }
+  .chip b{color:var(--good);font-weight:700;font-variant-numeric:tabular-nums}
+  .perf-note{color:var(--dim);font-size:12.5px;margin:16px 0 0}
 
-  /* ---------------- 隐私 / 校验 ---------------- */
-  .safe-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:34px;align-items:start}
-  .checks{list-style:none;padding:0;margin:0;display:grid;gap:14px}
-  .checks li{display:flex;gap:12px;font-size:14.5px;color:var(--muted)}
-  .checks li b{color:var(--ink);font-weight:650;display:block;margin-bottom:1px}
-  .checks svg{flex:none;margin-top:3px}
-  .sha{
-    border:1px solid var(--line);border-radius:12px;padding:16px 16px 14px;background:rgba(0,0,0,.22);
-  }
-  .sha p{margin:0 0 10px;font-size:12.5px;color:var(--dim);letter-spacing:.04em}
-  .sha code{
-    display:block;font-family:var(--mono);font-size:12px;line-height:1.7;color:#cfe0ef;
-    word-break:break-all;margin-bottom:12px;
-  }
-  .sha button{
-    font:inherit;font-size:12.5px;padding:6px 12px;border-radius:7px;cursor:pointer;
-    background:var(--panel-2);color:var(--ink);border:1px solid var(--line-2);
-  }
-  .sha button:hover{border-color:var(--wood)}
-  @media (max-width:820px){ .safe-grid{grid-template-columns:1fr;gap:22px} }
+  /* ===== 安全区 ===== */
+  .grid-safety{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+  @media (max-width:900px){.grid-safety{grid-template-columns:repeat(2,1fr)}}
+  @media (max-width:520px){.grid-safety{grid-template-columns:1fr}}
+  .mini{background:var(--bg-2);border:1px solid var(--line);border-radius:14px;padding:20px}
+  .mini h4{margin:0 0 6px;font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
+  .mini h4 svg{flex:none}
+  .mini p{margin:0;font-size:13px;color:var(--muted)}
 
-  /* ---------------- FAQ ---------------- */
+  /* ===== 下载 ===== */
+  .dl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  @media (max-width:820px){.dl-grid{grid-template-columns:1fr}}
+  .dl{
+    background:var(--bg-2);border:1px solid var(--line);border-radius:var(--radius);
+    padding:24px;display:flex;flex-direction:column;gap:10px;transition:border-color .2s,transform .2s;
+  }
+  .dl:hover{border-color:rgba(200,154,102,.5);transform:translateY(-3px)}
+  .dl.hot{border-color:rgba(200,154,102,.55);background:linear-gradient(180deg,rgba(200,154,102,.08),var(--bg-2) 55%)}
+  .dl .tag{
+    align-self:flex-start;font-size:11px;font-weight:700;letter-spacing:.1em;color:var(--wood);
+    border:1px solid rgba(200,154,102,.45);border-radius:999px;padding:3px 10px;
+    display:inline-flex;align-items:center;
+  }
+  .dl h3{margin:0;font-size:17px;font-weight:700;display:flex;align-items:center;gap:8px}
+  .dl .fname{font-family:var(--mono);font-size:11.5px;color:var(--dim);word-break:break-all}
+  .dl p{margin:0;font-size:13.5px;color:var(--muted);flex:1}
+  .dl .btn{justify-content:center}
+  .dl-notes{margin-top:20px;display:grid;gap:8px}
+  .dl-notes .n{display:flex;gap:10px;align-items:flex-start;font-size:13.5px;color:var(--muted)}
+  .dl-notes .n svg{flex:none;margin-top:4px}
+  .dl-notes .n b{color:var(--ink)}
+
+  /* 校验值 */
+  .sha-box{
+    margin-top:18px;background:var(--bg-2);border:1px solid var(--line);border-radius:var(--radius);
+    padding:22px 24px;display:flex;flex-wrap:wrap;gap:14px;align-items:center;
+  }
+  .sha-box .lbl{font-size:13px;color:var(--dim);flex:none}
+  .sha-box code{
+    font-size:12px;color:var(--cream);word-break:break-all;flex:1;min-width:260px;
+    background:rgba(0,0,0,.25);padding:8px 12px;
+  }
+  .sha-box button{
+    font-family:var(--sans);font-size:13px;font-weight:600;color:var(--ink);cursor:pointer;
+    background:var(--panel-2);border:1px solid var(--line-2);border-radius:9px;padding:8px 16px;
+    transition:border-color .16s,background .16s;
+  }
+  .sha-box button:hover{border-color:var(--wood);background:rgba(200,154,102,.12)}
+  .sha-box .tip2{flex-basis:100%;font-size:12.5px;color:var(--dim);margin:0}
+
+  /* ===== 它不是什么 ===== */
+  .not-panel{
+    border:1px solid var(--line);border-radius:var(--radius);background:var(--bg-2);
+    padding:30px;display:grid;grid-template-columns:1.2fr 1fr;gap:28px;
+  }
+  @media (max-width:760px){.not-panel{grid-template-columns:1fr}}
+  .not-panel h3{margin:0 0 12px;font-size:17px;display:flex;align-items:center;gap:8px}
+  .not-list{margin:0;padding:0;list-style:none;display:grid;gap:9px}
+  .not-list li{display:flex;gap:10px;align-items:flex-start;color:var(--muted);font-size:14px}
+  .not-list li svg{flex:none;margin-top:4px}
+  .not-list li b{color:var(--ink)}
+  .quote{
+    font-family:var(--serif);font-size:clamp(19px,2.6vw,24px);line-height:1.8;color:var(--cream);
+    border-left:3px solid var(--wood);padding-left:20px;margin:0;font-weight:600;
+  }
+  .quote small{display:block;font-family:var(--sans);font-size:13px;color:var(--dim);margin-top:12px;font-weight:400}
+
+  /* ===== 常见问题 ===== */
   details{
-    border-bottom:1px solid var(--line);padding:6px 0;
+    background:var(--bg-2);border:1px solid var(--line);border-radius:12px;
+    padding:0 20px;margin-bottom:10px;transition:border-color .2s;
   }
-  details summary{
-    cursor:pointer;list-style:none;padding:15px 34px 15px 0;position:relative;
-    font-weight:640;font-size:15.5px;
+  details:hover{border-color:var(--line-2)}
+  details[open]{border-color:rgba(200,154,102,.4)}
+  summary{
+    cursor:pointer;padding:16px 0;font-weight:700;font-size:15.5px;color:var(--ink);
+    list-style:none;display:flex;align-items:baseline;gap:10px;
   }
-  details summary::-webkit-details-marker{display:none}
-  details summary::after{
-    content:"+";position:absolute;right:6px;top:12px;color:var(--wood);font-weight:400;
-    font-size:22px;line-height:1;transition:transform .18s;
-  }
-  details[open] summary::after{transform:rotate(45deg)}
-  details .ans{padding:0 34px 16px 0;color:var(--muted);font-size:14.5px}
-  details .ans p{margin:0 0 10px}
-  details .ans p:last-child{margin-bottom:0}
+  summary::-webkit-details-marker{display:none}
+  summary::before{content:"+";color:var(--wood);font-weight:900;font-family:var(--mono);flex:none}
+  details[open] summary::before{content:"−"}
+  .ans{padding:0 0 18px;color:var(--muted);font-size:14.5px}
+  .ans p{margin:0 0 10px}
+  .ans p:last-child{margin:0}
+  .ans b{color:var(--ink)}
 
-  /* ---------------- 底部 ---------------- */
-  footer{border-top:1px solid var(--line);padding:38px 0 54px;color:var(--dim);font-size:13.5px}
-  .foot{display:flex;flex-wrap:wrap;gap:18px 34px;align-items:flex-start;justify-content:space-between}
-  .foot a{color:var(--muted)}
-  .foot p{margin:0}
-  .foot .col{display:grid;gap:7px}
-  .foot .fine{max-width:520px;line-height:1.7}
+  /* ===== 隐私 & 构建 ===== */
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  @media (max-width:820px){.grid3{grid-template-columns:1fr}}
+  .codeblock{
+    background:#0e151d;border:1px solid var(--line);border-radius:10px;padding:14px 16px;
+    font-family:var(--mono);font-size:12.5px;color:#b9c9d9;overflow-x:auto;margin:12px 0 0;
+    line-height:1.9;white-space:pre;
+  }
+  .codeblock .c{color:#5d7186}
+  .codeblock .g{color:var(--good)}
+
+  /* ===== 尾部 CTA ===== */
+  .final{
+    margin:80px 0 0;text-align:center;padding:60px 24px 66px;
+    border-top:1px solid var(--line);
+    background:radial-gradient(700px 320px at 50% 0%,rgba(200,154,102,.08),transparent 70%);
+  }
+  .final h2{font-family:var(--serif);font-weight:900}
+  .final p{color:var(--muted);max-width:560px;margin:0 auto 26px}
+
+  footer{border-top:1px solid var(--line);padding:34px 0 44px;color:var(--dim);font-size:13px}
+  .foot-in{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;justify-content:space-between}
+  .foot-in .col{display:flex;flex-direction:column;gap:6px;max-width:560px}
+  .foot-in a{color:var(--muted)}
+  .foot-in a:hover{color:var(--ink)}
+  .foot-links{display:flex;gap:18px;flex-wrap:wrap}
 
   @media (prefers-reduced-motion:reduce){
-    *{transition:none!important;animation:none!important}
+    .photo{animation:none}
+    .line-group{transition:none}
+    .reveal{opacity:1;transform:none;transition:none}
+    .bar-fill{transition:none}
   }
 </style>
 </head>
 <body>
 
+<!-- ===== 导航 ===== -->
 <header class="nav">
   <div class="wrap nav-in">
-    <a class="brand" href="./">
-      <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
-        <path d="M3 11h26" stroke="#c89a66" stroke-width="1.6"/>
-        <rect x="9" y="10" width="5.6" height="7" rx="1" fill="#c89a66"/>
-        <rect x="5.4" y="17" width="13" height="10" rx="1.4" fill="#f4ecdd"/>
-        <rect x="7.4" y="19" width="9" height="5.4" fill="#2a3441"/>
-      </svg>
-      图墙 <small>PicLine</small>
+    <a class="brand" href="#top">
+      <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1b2531"/><path d="M4 11h24" stroke="#c89a66" stroke-width="1.6"/><rect x="9" y="11" width="6" height="7" fill="#c89a66"/><rect x="6" y="18" width="12" height="9" rx="1.2" fill="#f4ecdd"/><rect x="8" y="20" width="8" height="4.6" fill="#2a3441"/><rect x="21" y="11" width="5" height="6" fill="#c89a66"/><rect x="18.5" y="17" width="10" height="7.6" rx="1.2" fill="#f4ecdd"/><rect x="20.3" y="18.8" width="6.4" height="3.8" fill="#2a3441"/></svg>
+      <span>图墙 <small>PicLine</small></span>
     </a>
     <nav>
-      <a href="#how">怎么用</a>
-      <a href="#why">为什么轻</a>
-      <a href="#privacy">隐私</a>
-      <a href="#faq">常见问题</a>
+      <a href="#features">亮点</a>
+      <a href="#gestures">手势</a>
+      <a href="#perf">性能</a>
+      <a href="#download">下载</a>
       <a class="ghost" href="https://github.com/zy2755/picline" target="_blank" rel="noopener">
-        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-        GitHub
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+        <span>GitHub</span>
       </a>
     </nav>
   </div>
 </header>
 
-<main>
+<main id="top">
 
-<section class="hero wrap" style="padding-top:64px">
-  <p class="eyebrow"><b>Windows</b> · 开源 · MIT · 单文件 697 KB</p>
-  <h1>截图，<em>晾起来</em>。</h1>
-  <p class="lede">
-    按下 <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> 截完，图不会落到桌面，而是夹到屏幕顶端的
-    一根晾衣绳上。<b>指针往上一搭，绳子带着一排相框滑下来</b>；单击复制、拖进聊天框、
-    拖进文件夹；不要了松手扔进回收站。平时它只是屏幕边缘的一条细线。
-  </p>
+  <!-- ===== 首屏 ===== -->
+  <div class="wrap hero">
+    <p class="eyebrow">WINDOWS 原生 · RUST + WIN32 · <b>MIT 开源</b></p>
+    <h1>截图，<em>晾起来</em>。</h1>
+    <p class="lede">
+      按下 <kbd>Win+Shift+S</kbd> 截完，图不会落到桌面，而是<b>夹到屏幕顶端的一根晾衣绳上</b>。
+      指针往上一搭，绳子带着一排相框滑下来；单击复制、拖进聊天框、拖进文件夹；不要了，松手扔进回收站。
+    </p>
+    <div class="cta">
+      <a class="btn primary" id="dl-main" href="https://github.com/zy2755/picline/releases/download/v0.1.7/PicLine-0.1.7-win-x64-portable.exe">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 12.5 3.5 8h3V2h3v6h3L8 12.5ZM2.5 14h11v-1.5h-11V14Z"/></svg>
+        <span>下载 <span id="ver-hero">v0.1.7</span></span><span class="sz" id="sz-hero">697 KB · 免安装</span>
+      </a>
+      <a class="btn" href="#demo">看它怎么动</a>
+    </div>
+    <p class="hint">Windows 10 22H2+ / 11 · x64 · 无需任何运行时，解压双击就能跑 · <a href="#faq-smartscreen">首次运行提示怎么处理</a></p>
 
-  <div class="cta">
-    <a class="btn primary" id="dl-portable"
-       href="https://github.com/zy2755/picline/releases/download/v0.1.7/PicLine-0.1.7-win-x64-portable.exe">
-      下载便携版 <span class="sz">697 KB</span>
-    </a>
-    <a class="btn" id="dl-setup"
-       href="https://github.com/zy2755/picline/releases/download/v0.1.7/PicLine-0.1.7-win-x64-setup.exe">
-      安装版 <span class="sz">653 KB</span>
-    </a>
-    <a class="aside-link" href="https://github.com/zy2755/picline/releases/latest" target="_blank" rel="noopener">
-      所有版本 / 更新日志 →
-    </a>
-  </div>
-  <p class="hint">
-    <span id="ver-note">v0.1.7</span> · 免安装、无需任何运行库 · 未签名，首次运行会被 SmartScreen
-    拦一下 → <a href="#faq-smartscreen">三秒处理</a>
-  </p>
-
-  <figure class="stage">
-    <img src="demo.gif" width="800" height="254" decoding="async"
-         alt="图墙录屏：指针移到屏幕顶边，晾衣绳滑下来，四张截图相框展开；单击第三张，底部提示“已复制到剪贴板”；指针移开后自动收起，回到顶边再次滑出">
-    <figcaption>真实录屏，未做动效包装</figcaption>
-  </figure>
-
-  <div class="stats">
-    <div><b>697 KB</b><span>单文件，免安装</span></div>
-    <div><b>32 MB</b><span>常驻内存</span></div>
-    <div><b>1 个</b><span>进程</span></div>
-    <div><b>0.55 s</b><span>截图落盘 → 上墙</span></div>
-  </div>
-</section>
-
-<section id="how" class="wrap">
-  <div class="sec-head">
-    <svg width="13" height="17" viewBox="0 0 13 17" aria-hidden="true"><rect x="3" y="0" width="7" height="12" rx="1.4" fill="#c89a66"/><rect x="1.6" y="6" width="9.8" height="10" rx="1.2" fill="#f4ecdd"/></svg>
-    <h2>三步，就完事</h2>
-  </div>
-  <p class="sec-sub">它不接管截图，只接管截图出现之后的那几十秒。</p>
-
-  <div class="steps">
-    <div class="step">
-      <div class="shot">
-        <svg width="118" height="66" viewBox="0 0 118 66" aria-hidden="true">
-          <rect x="6" y="8" width="106" height="50" rx="5" fill="none" stroke="#5aa9f6" stroke-width="1.6" stroke-dasharray="6 5"/>
-          <rect x="18" y="20" width="52" height="5" rx="2.5" fill="#3d4c5e"/>
-          <rect x="18" y="31" width="74" height="5" rx="2.5" fill="#3d4c5e"/>
-          <rect x="18" y="42" width="36" height="5" rx="2.5" fill="#3d4c5e"/>
-        </svg>
+    <!-- 互动晾衣绳：指针移入滑下，单击相片模拟复制 -->
+    <div class="stage" id="stage" aria-label="图墙交互演示：指针移入，晾衣绳滑下">
+      <div class="desktop"></div>
+      <div class="fakewin"></div>
+      <div class="fakewin w2"></div>
+      <div class="topline"></div>
+      <div class="line-group">
+        <div class="rope">
+          <svg viewBox="0 0 980 60" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M0 18 Q 490 52 980 18" fill="none" stroke="#c89a66" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M0 20 Q 490 54 980 20" fill="none" stroke="rgba(0,0,0,.35)" stroke-width="1.2"/>
+          </svg>
+        </div>
+        <div class="frames">
+          <div class="photo" data-name="代码片段"><i class="peg"></i><div class="shot s1"></div><span class="cap">code.rs</span></div>
+          <div class="photo" data-name="聊天记录"><i class="peg"></i><div class="shot s2"></div><span class="cap">chat.png</span></div>
+          <div class="photo" data-name="风景照片"><i class="peg"></i><div class="shot s3"></div><span class="cap">sunset.jpg</span></div>
+          <div class="photo" data-name="数据图表"><i class="peg"></i><div class="shot s4"></div><span class="cap">chart.png</span></div>
+          <div class="photo" data-name="终端输出"><i class="peg"></i><div class="shot s5"></div><span class="cap">build.log</span></div>
+        </div>
       </div>
-      <h3>照常截图</h3>
-      <p>用 <code>Win+Shift+S</code> 或 <code>Win+PrintScreen</code>，也可以从任何工具「复制到剪贴板」。</p>
+      <p class="tip">把指针移到这条绳上试试 · 单击相片＝复制（网页演示）</p>
     </div>
 
-    <div class="step">
-      <div class="shot">
-        <svg width="150" height="66" viewBox="0 0 150 66" aria-hidden="true">
-          <path d="M4 12q71 10 142 0" stroke="#8a6a45" stroke-width="1.4" fill="none"/>
-          <rect x="30" y="9" width="6" height="9" rx="1" fill="#c89a66"/>
-          <rect x="112" y="10" width="6" height="9" rx="1" fill="#c89a66"/>
-          <g>
-            <rect x="22" y="17" width="30" height="34" rx="2" fill="#f4ecdd"/>
-            <rect x="25" y="20" width="24" height="21" fill="#2a3441"/>
-            <rect x="25" y="44" width="14" height="3" rx="1.5" fill="#d9cdb7"/>
-          </g>
-          <g>
-            <rect x="62" y="19" width="30" height="34" rx="2" fill="#f4ecdd"/>
-            <rect x="65" y="22" width="24" height="21" fill="#2b241f"/>
-            <rect x="65" y="46" width="14" height="3" rx="1.5" fill="#d9cdb7"/>
-          </g>
-          <g>
-            <rect x="102" y="17" width="30" height="34" rx="2" fill="#f4ecdd"/>
-            <rect x="105" y="20" width="24" height="21" fill="#e8ddca"/>
-            <rect x="105" y="44" width="14" height="3" rx="1.5" fill="#d9cdb7"/>
-          </g>
-        </svg>
+    <!-- 数据横带 -->
+    <div class="stats reveal">
+      <div class="stat"><b>697<i>KB</i></b><span>单文件体积</span></div>
+      <div class="stat"><b>32<i>MB</i></b><span>常驻内存</span></div>
+      <div class="stat"><b>1<i>进程</i></b><span>整棵进程树</span></div>
+      <div class="stat"><b>0.55<i>s</i></b><span>落盘 → 上墙</span></div>
+    </div>
+  </div>
+
+  <!-- ===== 实录演示 ===== -->
+  <section id="demo">
+    <div class="wrap">
+      <div class="sec-head center reveal">
+        <p class="kicker">真实录屏</p>
+        <h2>一伸手就有，不用时看不见</h2>
+        <p>指针移到屏幕顶边，晾衣绳滑下；单击相片复制，移开自动收起。平时它只是屏幕边缘的一条细线。</p>
       </div>
-      <h3>自动上墙</h3>
-      <p>新截图瞬间夹到绳上，桌面和「下载」文件夹不再堆满 <code>截图 2026-11-17 090411.png</code>。</p>
-    </div>
-
-    <div class="step">
-      <div class="shot">
-        <svg width="132" height="66" viewBox="0 0 132 66" aria-hidden="true">
-          <rect x="20" y="12" width="44" height="46" rx="3" fill="#f4ecdd"/>
-          <rect x="24" y="16" width="36" height="30" fill="#2a3441"/>
-          <circle cx="76" cy="26" r="9" fill="none" stroke="#5aa9f6" stroke-width="2"/>
-          <path d="M72.5 26.5l2.6 2.6 5-5.4" stroke="#5aa9f6" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-          <rect x="68" y="40" width="48" height="14" rx="7" fill="#212c39" stroke="#3c4b5c"/>
-          <text x="92" y="50" fill="#cfe0ef" font-size="8" text-anchor="middle" font-family="sans-serif">已复制</text>
-        </svg>
+      <div class="demo-frame reveal">
+        <div class="bar"><i></i><i></i><i></i><span>picline · 实机演示</span></div>
+        <img src="demo.gif" width="800" height="254" alt="图墙演示：指针移到屏幕顶边，晾衣绳滑下，一排截图相框展开；单击相片复制到剪贴板，移开后自动收起" loading="lazy">
       </div>
-      <h3>一伸手就有</h3>
-      <p>单击＝复制，拖出＝发一份副本，双击＝看大图，长按＝丢进画图。用完自动收起，不用收拾。</p>
+      <p class="demo-cap">新截图到手的一瞬间就挂上绳，不用等任何缩略图弹窗。</p>
+    </div>
+  </section>
+
+  <!-- ===== 三步 ===== -->
+  <section id="how">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">怎么用</p>
+        <h2>三步，就完事</h2>
+        <p>它不接管截图，只接管截图出现之后的那几十秒。</p>
+      </div>
+      <div class="steps">
+        <div class="step reveal">
+          <div class="art">
+            <svg width="118" height="66" viewBox="0 0 118 66" aria-hidden="true">
+              <rect x="6" y="8" width="106" height="50" rx="5" fill="none" stroke="#5aa9f6" stroke-width="1.6" stroke-dasharray="6 5"/>
+              <rect x="18" y="20" width="52" height="5" rx="2.5" fill="#3d4c5e"/>
+              <rect x="18" y="31" width="74" height="5" rx="2.5" fill="#3d4c5e"/>
+              <rect x="18" y="42" width="36" height="5" rx="2.5" fill="#3d4c5e"/>
+            </svg>
+          </div>
+          <h3><span class="n">1</span>照常截图</h3>
+          <p>用 <code>Win+Shift+S</code> 或 <code>Win+PrintScreen</code>，也可以从任何工具「复制到剪贴板」。</p>
+        </div>
+        <div class="step reveal">
+          <div class="art">
+            <svg width="150" height="66" viewBox="0 0 150 66" aria-hidden="true">
+              <path d="M4 12q71 10 142 0" stroke="#8a6a45" stroke-width="1.4" fill="none"/>
+              <rect x="30" y="9" width="6" height="9" rx="1" fill="#c89a66"/>
+              <rect x="112" y="10" width="6" height="9" rx="1" fill="#c89a66"/>
+              <g><rect x="22" y="17" width="30" height="34" rx="2" fill="#f4ecdd"/><rect x="25" y="20" width="24" height="21" fill="#2a3441"/><rect x="25" y="44" width="14" height="3" rx="1.5" fill="#d9cdb7"/></g>
+              <g><rect x="62" y="19" width="30" height="34" rx="2" fill="#f4ecdd"/><rect x="65" y="22" width="24" height="21" fill="#2b241f"/><rect x="65" y="46" width="14" height="3" rx="1.5" fill="#d9cdb7"/></g>
+              <g><rect x="102" y="17" width="30" height="34" rx="2" fill="#f4ecdd"/><rect x="105" y="20" width="24" height="21" fill="#e8ddca"/><rect x="105" y="44" width="14" height="3" rx="1.5" fill="#d9cdb7"/></g>
+            </svg>
+          </div>
+          <h3><span class="n">2</span>自动上墙</h3>
+          <p>新截图瞬间夹到绳上，桌面和「下载」文件夹不再堆满 <code>截图 2026-11-17 090411.png</code>。</p>
+        </div>
+        <div class="step reveal">
+          <div class="art">
+            <svg width="132" height="66" viewBox="0 0 132 66" aria-hidden="true">
+              <rect x="20" y="12" width="44" height="46" rx="3" fill="#f4ecdd"/>
+              <rect x="24" y="16" width="36" height="30" fill="#2a3441"/>
+              <circle cx="76" cy="26" r="9" fill="none" stroke="#5aa9f6" stroke-width="2"/>
+              <path d="M72.5 26.5l2.6 2.6 5-5.4" stroke="#5aa9f6" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="68" y="40" width="48" height="14" rx="7" fill="#212c39" stroke="#3c4b5c"/>
+              <text x="92" y="50" fill="#cfe0ef" font-size="8" text-anchor="middle" font-family="sans-serif">已复制</text>
+            </svg>
+          </div>
+          <h3><span class="n">3</span>一伸手就有</h3>
+          <p>单击＝复制，拖出＝发一份副本，双击＝看大图，长按＝丢进画图。用完自动收起，不用收拾。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 为什么值得装 ===== -->
+  <section id="features">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">为什么值得装</p>
+        <h2>只解决截图之后的那几十秒</h2>
+        <p>想用的时候一伸手就有，不用的时候看不见。中间没有「归档」「整理」这一步。</p>
+      </div>
+      <div class="grid4">
+        <div class="card reveal">
+          <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#c89a66" stroke-width="1.8" aria-hidden="true"><path d="M3 7h18M8 7v3m8-3v3M5 10h6v8H5zM13 10h6v8h-6z" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <h3>截图不再变成文件</h3>
+          <p>截完即上墙，桌面和「下载」文件夹里不再堆满 <b>截图 2026-11-17 090411.png</b>。只有你主动拖出去的那张才会落地。</p>
+        </div>
+        <div class="card reveal">
+          <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#c89a66" stroke-width="1.8" aria-hidden="true"><path d="M4 5h16M4 5v3m16-3v3M7 12l5 5 5-5M12 17v3" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <h3>几乎不占地方</h3>
+          <p>一条 210 px 的横带，空白区域<b>点击穿透</b>：鼠标、滚轮、拖拽全部落到底下的窗口；不抢焦点，不打断你正在输入的地方。</p>
+        </div>
+        <div class="card reveal">
+          <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#c89a66" stroke-width="1.8" aria-hidden="true"><path d="M9 12l2 2 4-5M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3Z" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <h3>用完就丢，不用整理</h3>
+          <p>单击＝复制图片＋文件；拖出＝发一份副本，原件还在绳上；拖进回收站＝删除。<b>没有归档，没有整理</b>。</p>
+        </div>
+        <div class="card reveal">
+          <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#c89a66" stroke-width="1.8" aria-hidden="true"><path d="M12 3a5 5 0 0 1 5 5v3H7V8a5 5 0 0 1 5-5ZM5 11h14v9H5zM12 15v2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+          <h3>不联网，没有账号</h3>
+          <p>无网络请求、无统计上报。数据全在本机 <b>%APPDATA%\图墙</b>，卸载也不删，重启后相片仍挂在绳上。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 手势 ===== -->
+  <section id="gestures">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">手势一览</p>
+        <h2>一根绳，一套顺手的小动作</h2>
+        <p>没有设置面板迷宫，全部交互就是这几下。</p>
+      </div>
+      <div class="gest reveal">
+        <table>
+          <thead><tr><th>操作</th><th>效果</th></tr></thead>
+          <tbody>
+            <tr><td>鼠标停靠屏幕顶边（中部约 56%）0.25 秒</td><td>晾衣绳滑下，避开最大化窗口右上角的按钮</td></tr>
+            <tr><td>指针离开窗口</td><td>自动收起，平时只是屏幕边缘的一条细线</td></tr>
+            <tr><td><b>单击</b> 相片</td><td>复制到剪贴板（图片＋文件同时写入）</td></tr>
+            <tr><td><b>双击</b> 相片</td><td>用系统照片查看器打开</td></tr>
+            <tr><td><b>长按</b> 0.45 秒</td><td>用画图（mspaint）编辑</td></tr>
+            <tr><td><b>拖出</b> 到应用 / 文件夹</td><td>发送 / 保存一份副本，相片留在绳上</td></tr>
+            <tr><td><b>右键</b> 相片</td><td>复制 / 画图编辑 / 打开 / 另存为 / 取下并保存 / 删除</td></tr>
+            <tr><td>点 ✕ 或拖到回收站</td><td>移入回收站，不是直接删掉</td></tr>
+            <tr><td><kbd>Ctrl+Alt+T</kbd></td><td>手动显示 / 收起晾衣绳</td></tr>
+            <tr><td>托盘图标</td><td>开关两条截图通道、开机自启、打开收件箱</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="grid2" style="margin-top:18px">
+        <div class="card reveal">
+          <h3>通道一 · 截图文件夹</h3>
+          <p>监视 <b>图片\Screenshots</b>（Win+Shift+S、Win+PrintScreen 的落盘处），新截图随即移入收件箱，原文件夹不再堆积。</p>
+          <div class="flow">
+            <span class="node">Win+Shift+S</span><span class="arr">→</span>
+            <span class="node">Screenshots</span><span class="arr">→</span>
+            <span class="node">收件箱 · 上墙</span>
+          </div>
+        </div>
+        <div class="card reveal">
+          <h3>通道二 · 剪贴板</h3>
+          <p>捕捉<b>不落盘</b>的截图：关闭「自动保存原始屏幕截图」时的 Win+Shift+S，以及各类工具的「复制到剪贴板」。</p>
+          <div class="flow">
+            <span class="node">复制到剪贴板</span><span class="arr">→</span>
+            <span class="node">自动捕捉</span><span class="arr">→</span>
+            <span class="node">上墙</span>
+          </div>
+        </div>
+      </div>
+      <div class="note-strip reveal">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#7fd1b9" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M5.4 8.2l1.8 1.8 3.4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>两条通道<b style="color:var(--ink)">自动去重</b>：只认启动之后的新内容，历史截图、云盘同步、复制图片不会被误收；自己「单击复制」的图不会再挂一次；同一张图同时到达只挂一次，并保留原始文件画质。</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 性能 ===== -->
+  <section id="perf">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">把「轻」做到极致</p>
+        <h2>不套 Electron，内存降 92%</h2>
+        <p>Rust + 纯 Win32/GDI+ 静态链接，<b>零外部 crate</b>，不依赖 .NET、WebView2 或任何运行时。对照上一代 Electron 版实测，口径统一为整棵进程树。</p>
+      </div>
+      <div class="perf-panel reveal" id="perfPanel">
+        <div class="perf-row">
+          <div class="perf-label"><b>S0 · 收起态、空收件箱</b><span>常驻内存 / 进程数</span></div>
+          <div class="bar-line">
+            <span class="who">Electron 旧版</span>
+            <div class="bar-track"><div class="bar-fill old" data-w="82.4"></div></div>
+            <span class="bar-val">416.2 MB <small>/ 6 进程</small></span>
+          </div>
+          <div class="bar-line">
+            <span class="who">图墙 · Rust</span>
+            <div class="bar-track"><div class="bar-fill new" data-w="6.4"></div></div>
+            <span class="bar-val">32.1 MB <small>/ 1 进程</small></span>
+          </div>
+        </div>
+        <div class="perf-row">
+          <div class="perf-label"><b>S1 · 挂 10 张 1920×1080</b><span>常驻内存 / 进程数</span></div>
+          <div class="bar-line">
+            <span class="who">Electron 旧版</span>
+            <div class="bar-track"><div class="bar-fill old" data-w="100"></div></div>
+            <span class="bar-val">505.0 MB <small>/ 6 进程</small></span>
+          </div>
+          <div class="bar-line">
+            <span class="who">图墙 · Rust</span>
+            <div class="bar-track"><div class="bar-fill new" data-w="6.7"></div></div>
+            <span class="bar-val">33.6 MB <small>/ 1 进程</small></span>
+          </div>
+        </div>
+        <div class="perf-foot">
+          <span class="chip">内存降幅 <b>92.3% – 93.3%</b></span>
+          <span class="chip">峰值工作集 <b>36.7 MB</b></span>
+          <span class="chip">落盘 → 上墙 <b>552 ms</b></span>
+          <span class="chip">展开动画 <b>62–66 fps</b></span>
+          <span class="chip">60 分钟长稳 <b>句柄 525 · 线程 14 恒定</b></span>
+        </div>
+        <p class="perf-note">采样口径：每 250 ms 采 PROCESS_MEMORY_COUNTERS_EX 的工作集 / 峰值 / 私有提交（scripts/compare-mem.sh + memtree.exe）。长时间运行并调用系统文件对话框后工作集约 60 MB 并保持平稳，为 Windows Shell 扩展的系统行为，非泄漏。实测记录见仓库 ACCEPTANCE.md。</p>
+      </div>
+
+      <div class="grid-safety" style="margin-top:18px">
+        <div class="mini reveal">
+          <h4><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#7fd1b9" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="12" height="9" rx="1.5"/><path d="M6 14h4"/></svg>全屏自动隐藏</h4>
+          <p>游戏、放映、远程会议在前台时自动隐身，不挡任何全屏应用。</p>
+        </div>
+        <div class="mini reveal">
+          <h4><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#7fd1b9" stroke-width="1.5" aria-hidden="true"><path d="M3 8h10M8 3v10" stroke-linecap="round"/></svg>不抢焦点</h4>
+          <p>悬停、点击晾衣绳都不会把你正在输入的窗口顶掉。</p>
+        </div>
+        <div class="mini reveal">
+          <h4><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#7fd1b9" stroke-width="1.5" aria-hidden="true"><path d="M8 2v12M4 6l4-4 4 4" stroke-linecap="round" stroke-linejoin="round"/></svg>空白穿透</h4>
+          <p>只有相片本身接收鼠标，空白处的点击、滚轮、拖拽全部落到底下的窗口。</p>
+        </div>
+        <div class="mini reveal">
+          <h4><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#7fd1b9" stroke-width="1.5" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2v3h-3" stroke-linecap="round" stroke-linejoin="round"/></svg>跨会话保留</h4>
+          <p>重启后相片仍挂在绳上，直到你取下或删除。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 下载 ===== -->
+  <section id="download">
+    <div class="wrap">
+      <div class="sec-head center reveal">
+        <p class="kicker">下载 <span id="ver-kicker">v0.1.7</span></p>
+        <h2>三种形态，都是几百 KB</h2>
+        <p>Windows 10 22H2 / 11 · x64 · 无需安装任何运行时。认准本仓库 Release 直链，网上同名软件与本项目无关。</p>
+      </div>
+      <div class="dl-grid">
+        <div class="dl hot reveal">
+          <span class="tag">推荐</span>
+          <h3>免安装单文件</h3>
+          <span class="fname" id="fn-portable">PicLine-0.1.7-win-x64-portable.exe</span>
+          <p>双击即用，适合放 U 盘随身带。单实例运行，重复启动会唤出已有实例。</p>
+          <a class="btn primary" id="dl-portable" href="https://github.com/zy2755/picline/releases/download/v0.1.7/PicLine-0.1.7-win-x64-portable.exe"><span>下载</span><span class="sz">697 KB</span></a>
+        </div>
+        <div class="dl reveal">
+          <span class="tag">安装版</span>
+          <h3>Setup 安装包</h3>
+          <span class="fname" id="fn-setup">PicLine-0.1.7-win-x64-setup.exe</span>
+          <p>可选安装目录，创建桌面 / 开始菜单快捷方式，适合长期驻留的主力机。</p>
+          <a class="btn" id="dl-setup" href="https://github.com/zy2755/picline/releases/download/v0.1.7/PicLine-0.1.7-win-x64-setup.exe"><span>下载</span><span class="sz">653 KB</span></a>
+        </div>
+        <div class="dl reveal">
+          <span class="tag">压缩包</span>
+          <h3>便携版 ZIP</h3>
+          <span class="fname" id="fn-zip">PicLine-0.1.7-win-x64-portable.zip</span>
+          <p>解压即用，体积最小，适合网络受限或需要自行分发的场景。</p>
+          <a class="btn" id="dl-zip" href="https://github.com/zy2755/picline/releases/download/v0.1.7/PicLine-0.1.7-win-x64-portable.zip"><span>下载</span><span class="sz">259 KB</span></a>
+        </div>
+      </div>
+
+      <div class="sha-box reveal">
+        <span class="lbl">便携版 SHA256</span>
+        <code id="sha-line">052a43831ed0c88db53e89e96ca313fcf159220097da5e861473943c78f2b1c7</code>
+        <button id="copy-sha" type="button">复制校验值</button>
+        <p class="tip2">Windows 自带 <code>certutil -hashfile 文件名 SHA256</code> 就能比对；完整清单见 Release 里的 <code>SHA256SUMS.txt</code>。</p>
+      </div>
+
+      <div class="dl-notes reveal">
+        <div class="n">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#c89a66" stroke-width="1.6" aria-hidden="true"><path d="M8 2l6 11H2L8 2Z" stroke-linejoin="round"/><path d="M8 7v3M8 11.6v.4" stroke-linecap="round"/></svg>
+          <span><b>未签名提示：</b>首次运行 SmartScreen 会提示「Windows 已保护你的电脑」→ 点「更多信息」→「仍要运行」。不放心可以先比对上面的校验值，或者直接看源码自己构建。</span>
+        </div>
+        <div class="n">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#7fd1b9" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M5.4 8.2l1.8 1.8 3.4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span><b>卸载不删数据：</b>%APPDATA%\图墙 里的截图会保留，需要彻底清理请手动删除该目录。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 它不是什么 ===== -->
+  <section id="not">
+    <div class="wrap">
+      <div class="not-panel reveal">
+        <div>
+          <h3>它不是什么</h3>
+          <ul class="not-list">
+            <li><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#e8896b" stroke-width="1.7" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round"/></svg>不是 Snipaste 那类<b>贴图工具</b>，也不做截图全家桶</li>
+            <li><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#e8896b" stroke-width="1.7" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round"/></svg>不做截图界面、OCR、长截图、录屏、标注编辑器</li>
+            <li><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#7fd1b9" stroke-width="1.7" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" stroke-linecap="round" stroke-linejoin="round"/></svg>标注交给系统画图（长按相片直接打开）</li>
+            <li><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#7fd1b9" stroke-width="1.7" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" stroke-linecap="round" stroke-linejoin="round"/></svg>深度编辑用 Snipaste / PixPin，长期归档用资源管理器</li>
+          </ul>
+        </div>
+        <blockquote class="quote">
+          「它只解决一件事——截图出现之后的那几十秒：想用的时候一伸手就有，不用的时候看不见。」
+          <small>已知限制：仅 Windows x64；多显示器与混合 DPI 只在单屏 + 150% 缩放下完整验证。</small>
+        </blockquote>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 常见问题 ===== -->
+  <section id="faq">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <p class="kicker">常见问题</p>
+        <h2>装之前想知道的几件事</h2>
+      </div>
+
+      <details id="faq-smartscreen">
+        <summary>运行时报「Windows 已保护你的电脑」，是病毒吗？</summary>
+        <div class="ans">
+          <p>不是，是因为 exe <b>没有买代码签名证书</b>——一张 OV 证书一年几百到几千块，对一个免费开源的小工具来说不划算。
+          所有未签名的独立软件第一次运行都会遇到这个提示。</p>
+          <p>处理方式：点提示框里的<b>「更多信息」</b>→<b>「仍要运行」</b>，两次点击就好。
+          不放心可以先比对上面的 SHA256，或者直接 <a href="https://github.com/zy2755/picline" target="_blank" rel="noopener">看源码</a>
+          自己 <code>cargo build --release</code>。</p>
+          <p>如果被火绒、360 之类拦下来，多半是启发式误报，可以把文件加白，或者把文件提交给厂商做误报申诉。</p>
+        </div>
+      </details>
+
+      <details>
+        <summary>和网上那个同名的「PicLine」是同一个软件吗？</summary>
+        <div class="ans">
+          <p>不是。<b>「PicLine / 图墙」这个名字在中文软件站上已经被另一款截图工具占用了</b>，那款有标注编辑器、图片篮子等功能，和本项目没有关系。</p>
+          <p>本项目只从 GitHub 官方 Release 发布，下载请认准
+          <a href="https://github.com/zy2755/picline/releases/latest" target="_blank" rel="noopener">github.com/zy2755/picline</a> 的直链。
+          从网盘、软件站下的包可能被改过版本号甚至加壳，别用。</p>
+        </div>
+      </details>
+
+      <details>
+        <summary>Windows 上还有好几个「截图晾衣绳」，为什么用这个？</summary>
+        <div class="ans">
+          <p>创意不是它独有的——macOS 原版是 <a href="https://github.com/alejandrobujan/tendedero" target="_blank" rel="noopener">Tendedero</a>，
+          Windows 上还有 Snapline、PicRope／图绳、Pegline 等社区移植。</p>
+          <p>它不打功能竞赛，只把「轻」做到极致：<b>不依赖任何运行时，一个 697 KB 的文件跑完所有事</b>，
+          常驻 32 MB、单进程。同一台机器上，这比任何一个 .NET/WPF 或 Electron 实现都要小一到两个数量级。</p>
+        </div>
+      </details>
+
+      <details>
+        <summary>支持多显示器和高 DPI 吗？</summary>
+        <div class="ans">
+          <p>目前只完整验证过<b>单屏 + 150% 缩放</b>的环境。多显示器、混合 DPI（比如笔记本 2K 外接 1080p）
+          没有做穷尽测试，可能有贴边位置或尺寸的偏差。</p>
+          <p>只有 Windows x64 版本，没有 ARM64 / macOS / Linux 计划。</p>
+        </div>
+      </details>
+
+      <details>
+        <summary>截图之后，原来的文件去哪了？</summary>
+        <div class="ans">
+          <p>默认会从 <code>图片\Screenshots</code> 移进图墙的收件箱 <code>%APPDATA%\图墙\inbox</code>，
+          所以那个文件夹不会再堆积。在绳上右键「取下并保存」会放回 <code>图片\Screenshots</code>。</p>
+          <p>它只认<b>启动之后</b>的新内容：历史截图、云盘同步、你手动复制图片都不会被误收；
+          自己「单击复制」的图也不会被再挂一次。同图两条通道同时到达时只挂一次，并保留原始画质。</p>
+        </div>
+      </details>
+
+      <details>
+        <summary>呼出区域和横带高度能改吗？</summary>
+        <div class="ans">
+          <p>暂时不能。呼出区域固定在屏幕顶边中部约 56%（这样能避开最大化窗口右上角的按钮），
+          横带高度 210 px 也是写死的。目前没有设置界面，只有托盘菜单里的开关（两条截图通道、开机自启、打开收件箱）。</p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <!-- ===== 隐私 / 构建 / 环境 ===== -->
+  <section id="more">
+    <div class="wrap">
+      <div class="grid3">
+        <div class="card reveal">
+          <h3>隐私</h3>
+          <p>无账号、无网络请求、无统计上报。所有数据都是本机文件，配置与收件箱在 <b>%APPDATA%\图墙</b>。断网也能用，这一点你可以自己开防火墙验。</p>
+        </div>
+        <div class="card reveal">
+          <h3>自己构建</h3>
+          <p>只依赖 Rust（msvc）+ Windows SDK + NSIS。Cargo.toml <b>零外部 crate</b>，不联网也能构建。</p>
+          <div class="codeblock"><span class="g">cargo</span> build --release
+<span class="c"># → target/release/picline-core.exe</span>
+<span class="g">bash</span> scripts/build-dist.sh
+<span class="c"># → dist/ 安装包 + 便携版 + SHA256SUMS</span></div>
+        </div>
+        <div class="card reveal">
+          <h3>开源许可</h3>
+          <p>代码以 <b>MIT</b> 发布。「图墙」名称与项目图标不在许可范围内；Tendedero 的名称与图标归其作者所有。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 尾部 CTA ===== -->
+  <div class="final">
+    <div class="wrap">
+      <h2 class="reveal">让截图先晾一会儿。</h2>
+      <p class="reveal">697 KB，一个进程，不联网。下载解压双击，下一张截图就会夹在绳上等你。</p>
+      <div class="cta reveal" style="margin:0">
+        <a class="btn primary" href="https://github.com/zy2755/picline/releases/download/v0.1.7/PicLine-0.1.7-win-x64-portable.exe">立即下载<span class="sz" id="sz-final">v0.1.7 · Windows x64</span></a>
+        <a class="btn" href="https://github.com/zy2755/picline" target="_blank" rel="noopener">在 GitHub 上看看</a>
+      </div>
     </div>
   </div>
-</section>
-
-<hr class="rope">
-
-<section id="why" class="wrap">
-  <div class="sec-head">
-    <svg width="13" height="17" viewBox="0 0 13 17" aria-hidden="true"><rect x="3" y="0" width="7" height="12" rx="1.4" fill="#c89a66"/><rect x="1.6" y="6" width="9.8" height="10" rx="1.2" fill="#f4ecdd"/></svg>
-    <h2>为什么能这么轻</h2>
-  </div>
-  <p class="sec-sub">
-    不套 Electron，不依赖 .NET、WebView2、Node.js——Rust + 纯 Win32/GDI+ 静态链接，
-    一个 exe 装下所有事。下面这组数字是同功能的上一代 Electron 版与它自己的实测对照，
-    口径为整棵进程树的工作集。
-  </p>
-
-  <div class="compare">
-    <div class="card bad">
-      <div class="tag">上一代 · Electron</div>
-      <div class="big">416.2 <small>MB / 6 进程</small></div>
-      <div class="sub">光是把页面跑起来，就要常驻四百多兆</div>
-    </div>
-    <div class="card good">
-      <div class="tag">现在 · Rust + Win32</div>
-      <div class="big">32.1 <small>MB / 1 进程</small></div>
-      <div class="sub">挂 10 张 1080p 截图也只到 33.6 MB</div>
-    </div>
-  </div>
-
-  <div class="tbl">
-    <table>
-      <thead>
-        <tr><th>场景</th><th class="num">Electron v0.1.1</th><th class="num">本项目</th><th class="num">降幅</th></tr>
-      </thead>
-      <tbody>
-        <tr><td>收起态、空收件箱</td><td class="num">416.2 MB / 6</td><td class="num">32.1 MB / 1</td><td class="num down">−92.3%</td></tr>
-        <tr><td>挂 10 张 1920×1080</td><td class="num">505.0 MB / 6</td><td class="num">33.6 MB / 1</td><td class="num down">−93.3%</td></tr>
-        <tr><td>峰值工作集</td><td class="num">600.1 MB</td><td class="num">36.7 MB</td><td class="num down">−93.9%</td></tr>
-        <tr><td>展开动画帧率</td><td class="num">—</td><td class="num">62–66 fps</td><td class="num">中位 63</td></tr>
-      </tbody>
-    </table>
-  </div>
-  <p class="tbl-note">
-    采样口径：每 250 ms 读一次 <code>PROCESS_MEMORY_COUNTERS_EX</code>；60 分钟长稳采样句柄 525、
-    线程 14 恒定，无泄漏。长时间运行并调用过系统文件对话框后，工作集会上到 60 MB 左右并保持平稳
-    ——那是 Windows Shell 扩展加载后常驻，不是泄漏。
-  </p>
-</section>
-
-<hr class="rope">
-
-<section id="gestures" class="wrap">
-  <div class="sec-head">
-    <svg width="13" height="17" viewBox="0 0 13 17" aria-hidden="true"><rect x="3" y="0" width="7" height="12" rx="1.4" fill="#c89a66"/><rect x="1.6" y="6" width="9.8" height="10" rx="1.2" fill="#f4ecdd"/></svg>
-    <h2>手势一览</h2>
-  </div>
-  <p class="sec-sub">没有工具栏，没有菜单栏，全靠这几个动作。</p>
-  <ul class="gest">
-    <li><span class="k">停靠屏幕顶边 0.25 s</span><span class="v">晾衣绳滑下来（顶边中部约 56% 区域，避开最大化窗口的按钮）</span></li>
-    <li><span class="k">指针离开</span><span class="v">自动收起，平时只是屏幕边缘的一条细线</span></li>
-    <li><span class="k">单击相片</span><span class="v">复制到剪贴板（图片 + 文件同时写入）</span></li>
-    <li><span class="k">双击相片</span><span class="v">用系统照片查看器打开</span></li>
-    <li><span class="k">长按 0.45 s</span><span class="v">用画图（mspaint）编辑</span></li>
-    <li><span class="k">拖出到应用</span><span class="v">发送一份副本，相片留在绳上</span></li>
-    <li><span class="k">拖出到文件夹</span><span class="v">保存一份，相片留在绳上</span></li>
-    <li><span class="k">右键</span><span class="v">复制 / 画图 / 打开 / 另存为 / 取下并保存 / 删除</span></li>
-    <li><span class="k">✕ 或拖进回收站</span><span class="v">移入回收站，不是直接删掉</span></li>
-    <li><span class="k">Ctrl+Alt+T</span><span class="v">手动显示 / 收起晾衣绳</span></li>
-  </ul>
-</section>
-
-<hr class="rope">
-
-<section id="not" class="wrap">
-  <div class="sec-head">
-    <svg width="13" height="17" viewBox="0 0 13 17" aria-hidden="true"><rect x="3" y="0" width="7" height="12" rx="1.4" fill="#c89a66"/><rect x="1.6" y="6" width="9.8" height="10" rx="1.2" fill="#f4ecdd"/></svg>
-    <h2>它不是什么</h2>
-  </div>
-  <p class="sec-sub">先把期待说清楚，省得你装了才发现少东西。</p>
-  <ul class="nots">
-    <li>不是贴图工具（不是 Snipaste）</li>
-    <li>不做截图界面</li>
-    <li>不做 OCR</li>
-    <li>不做长截图</li>
-    <li>不做录屏</li>
-    <li>不做标注编辑器</li>
-  </ul>
-  <p class="not-to">
-    它只解决一件事——<b>截图出现之后的那几十秒</b>：想用的时候一伸手就有，不用的时候看不见。
-    要标注，长按丢进系统画图；要深度编辑，Snipaste / PixPin 更合适；
-    要把截图长期归档，资源管理器更合适。
-  </p>
-</section>
-
-<hr class="rope">
-
-<section id="privacy" class="wrap">
-  <div class="sec-head">
-    <svg width="13" height="17" viewBox="0 0 13 17" aria-hidden="true"><rect x="3" y="0" width="7" height="12" rx="1.4" fill="#c89a66"/><rect x="1.6" y="6" width="9.8" height="10" rx="1.2" fill="#f4ecdd"/></svg>
-    <h2>截图不外流，一个字节都不</h2>
-  </div>
-  <p class="sec-sub">没有账号，没有网络请求，没有统计上报。断网也能用，这一点你可以自己验。</p>
-
-  <div class="safe-grid">
-    <ul class="checks">
-      <li>
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.6" stroke="#7fd1b9" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <div><b>不联网</b>代码里没有任何 HTTP 客户端（<code>Cargo.toml</code> 零外部 crate），你可以直接用防火墙看它一个包都不发。</div>
-      </li>
-      <li>
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.6" stroke="#7fd1b9" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <div><b>数据全在本机</b>截图放在 <code>%APPDATA%\图墙\inbox</code>，卸载也不会删；要彻底清理，手动删这个目录即可。</div>
-      </li>
-      <li>
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.6" stroke="#7fd1b9" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <div><b>不抢焦点</b>悬停、点击晾衣绳都不会把你正在输入的窗口顶掉；全屏应用在前台时它自动隐身，不挡游戏和放映。</div>
-      </li>
-      <li>
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.6" stroke="#7fd1b9" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <div><b>空白处点击穿透</b>那条 210 px 高的窗口，只有相片本身接收鼠标；指针在空白处时，点击、滚轮、拖拽全部落到底下的窗口。</div>
-      </li>
-      <li>
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.6" stroke="#7fd1b9" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <div><b>跨会话保留</b>重启后相片还挂在绳上，直到你取下或删除。</div>
-      </li>
-    </ul>
-
-    <div class="sha">
-      <p>便携版 SHA256（v0.1.7）</p>
-      <code id="sha-line">052a43831ed0c88db53e89e96ca313fcf159220097da5e861473943c78f2b1c7</code>
-      <button id="copy-sha" type="button">复制校验值</button>
-      <p style="margin:14px 0 0;line-height:1.65">
-        Windows 自带 <code>certutil -hashfile 文件名 SHA256</code> 就能比对。
-        完整清单见 Release 里的 <code>SHA256SUMS.txt</code>。
-      </p>
-    </div>
-  </div>
-</section>
-
-<hr class="rope">
-
-<section id="faq" class="wrap">
-  <div class="sec-head">
-    <svg width="13" height="17" viewBox="0 0 13 17" aria-hidden="true"><rect x="3" y="0" width="7" height="12" rx="1.4" fill="#c89a66"/><rect x="1.6" y="6" width="9.8" height="10" rx="1.2" fill="#f4ecdd"/></svg>
-    <h2>常见问题</h2>
-  </div>
-
-  <details id="faq-smartscreen">
-    <summary>运行时报「Windows 已保护你的电脑」，是病毒吗？</summary>
-    <div class="ans">
-      <p>不是，是因为 exe <b>没有买代码签名证书</b>——一张 OV 证书一年几百到几千块，对一个免费开源的小工具来说不划算。
-      所有未签名的独立软件第一次运行都会遇到这个提示。</p>
-      <p>处理方式：点提示框里的<b>「更多信息」</b>→<b>「仍要运行」</b>，两次点击就好。
-      不放心可以先比对上面的 SHA256，或者直接 <a href="https://github.com/zy2755/picline" target="_blank" rel="noopener">看源码</a>
-      自己 <code>cargo build --release</code>。</p>
-      <p>如果被火绒、360 之类拦下来，多半是启发式误报，可以把文件加白，或者把文件提交给厂商做误报申诉。</p>
-    </div>
-  </details>
-
-  <details>
-    <summary>和网上那个同名的「PicLine」是同一个软件吗？</summary>
-    <div class="ans">
-      <p>不是。<b>「PicLine / 图墙」这个名字在中文软件站上已经被另一款截图工具占用了</b>，那款有标注编辑器、图片篮子等功能，和本项目没有关系。</p>
-      <p>本项目只从 GitHub 官方 Release 发布，下载请认准
-      <a href="https://github.com/zy2755/picline/releases/latest" target="_blank" rel="noopener">github.com/zy2755/picline</a> 的直链。
-      从网盘、软件站下的包可能被改过版本号甚至加壳，别用。</p>
-    </div>
-  </details>
-
-  <details>
-    <summary>Windows 上还有好几个「截图晾衣绳」，为什么用这个？</summary>
-    <div class="ans">
-      <p>创意不是它独有的——macOS 原版是 <a href="https://github.com/alejandrobujan/tendedero" target="_blank" rel="noopener">Tendedero</a>，
-      Windows 上还有 Snapline、PicRope／图绳、Pegline 等社区移植。</p>
-      <p>它不打功能竞赛，只把「轻」做到极致：<b>不依赖任何运行时，一个 697 KB 的文件跑完所有事</b>，
-      常驻 32 MB、单进程。同一台机器上，这比任何一个 .NET/WPF 或 Electron 实现都要小一到两个数量级。</p>
-    </div>
-  </details>
-
-  <details>
-    <summary>支持多显示器和高 DPI 吗？</summary>
-    <div class="ans">
-      <p>目前只完整验证过<b>单屏 + 150% 缩放</b>的环境。多显示器、混合 DPI（比如笔记本 2K 外接 1080p）
-      没有做穷尽测试，可能有贴边位置或尺寸的偏差。</p>
-      <p>只有 Windows x64 版本，没有 ARM64 / macOS / Linux 计划。</p>
-    </div>
-  </details>
-
-  <details>
-    <summary>截图之后，原来的文件去哪了？</summary>
-    <div class="ans">
-      <p>默认会从 <code>图片\Screenshots</code> 移进图墙的收件箱 <code>%APPDATA%\图墙\inbox</code>，
-      所以那个文件夹不会再堆积。在绳上右键「取下并保存」会放回 <code>图片\Screenshots</code>。</p>
-      <p>它只认<b>启动之后</b>的新内容：历史截图、云盘同步、你手动复制图片都不会被误收；
-      自己「单击复制」的图也不会被再挂一次。同图两条通道同时到达时只挂一次，并保留原始画质。</p>
-    </div>
-  </details>
-
-  <details>
-    <summary>呼出区域和横带高度能改吗？</summary>
-    <div class="ans">
-      <p>暂时不能。呼出区域固定在屏幕顶边中部约 56%（这样能避开最大化窗口右上角的按钮），
-      横带高度 210 px 也是写死的。目前没有设置界面，只有托盘菜单里的开关（两条截图通道、开机自启、打开收件箱）。</p>
-    </div>
-  </details>
-</section>
-
 </main>
 
 <footer>
-  <div class="wrap foot">
+  <div class="wrap foot-in">
     <div class="col">
-      <p><b style="color:var(--ink)">图墙 · PicLine</b> — 截图，晾起来。</p>
-      <p class="fine">
-        代码以 MIT 发布，欢迎读、改、自己构建。<b>创意与交互规格来自 Alejandro Buján 的 macOS 应用
-        <a href="https://github.com/alejandrobujan/tendedero" target="_blank" rel="noopener">Tendedero</a></b>，
-        按其 MIT 许可使用自己的名字与图标，不沿用原作的名称与视觉资产。
-      </p>
+      <span><b style="color:var(--muted)">图墙 · PicLine</b> — 截图，晾起来。MIT License。</span>
+      <span>创意与交互规格致敬 Alejandro Buján 的 macOS 应用 <a href="https://github.com/alejandrobujan/tendedero" target="_blank" rel="noopener">Tendedero</a>；本项目使用自己的名字与图标，不沿用原作视觉资产。</span>
     </div>
-    <div class="col">
-      <a href="https://github.com/zy2755/picline" target="_blank" rel="noopener">源码仓库</a>
-      <a href="https://github.com/zy2755/picline/releases/latest" target="_blank" rel="noopener">下载与更新日志</a>
-      <a href="https://github.com/zy2755/picline/blob/main/ACCEPTANCE.md" target="_blank" rel="noopener">验收与实测记录</a>
+    <div class="foot-links">
+      <a href="https://github.com/zy2755/picline" target="_blank" rel="noopener">GitHub 仓库</a>
+      <a href="https://github.com/zy2755/picline/releases/latest" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/zy2755/picline/blob/main/ACCEPTANCE.md" target="_blank" rel="noopener">验收记录</a>
       <a href="https://github.com/zy2755/picline/issues" target="_blank" rel="noopener">反馈问题</a>
     </div>
   </div>
 </footer>
 
-<script>
-  // 版本与体积如果有更新，这里会自动跟上；拿不到就保留 HTML 里写死的静态值，不影响下载。
-  (function () {
-    var btn = document.getElementById('dl-portable');
-    var note = document.getElementById('ver-note');
-    if (!btn || !window.fetch) return;
-    fetch('https://api.github.com/repos/zy2755/picline/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (rel) {
-        if (!rel || !rel.tag_name) return;
-        var v = rel.tag_name.replace(/^v/, '');
-        var pick = function (kw) {
-          var a = (rel.assets || []).filter(function (x) { return x.name.indexOf(kw) > -1; })[0];
-          return a || null;
-        };
-        var portable = pick('portable.exe');
-        var setup = pick('setup.exe');
-        if (portable && btn) {
-          btn.href = portable.browser_download_url;
-          btn.querySelector('.sz').textContent = Math.round(portable.size / 1024) + ' KB';
-        }
-        var sb = document.getElementById('dl-setup');
-        if (setup && sb) {
-          sb.href = setup.browser_download_url;
-          sb.querySelector('.sz').textContent = Math.round(setup.size / 1024) + ' KB';
-        }
-        if (note) note.textContent = 'v' + v;
-      })
-      .catch(function () { /* 离线或限流：保持静态值 */ });
-  })();
+<div class="toast" id="toast" role="status">
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="#1b232c" stroke-width="2" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <span id="toastText">已复制到剪贴板（演示）</span>
+</div>
 
-  // 复制校验值
-  (function () {
-    var b = document.getElementById('copy-sha');
-    var code = document.getElementById('sha-line');
-    if (!b || !code) return;
-    b.addEventListener('click', function () {
-      var text = code.textContent.trim();
-      var done = function () { b.textContent = '已复制'; setTimeout(function () { b.textContent = '复制校验值'; }, 1600); };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done, function () {});
+<script>
+(function(){
+  "use strict";
+
+  /* ===== 晾衣绳舞台：悬停滑下 / 触屏点按切换 / 单击相片模拟复制 ===== */
+  var stage = document.getElementById('stage');
+  var toast = document.getElementById('toast');
+  var toastText = document.getElementById('toastText');
+  var toastTimer = null;
+  var touched = false;
+
+  stage.addEventListener('mouseenter', function(){ if(!touched) stage.classList.add('open'); });
+  stage.addEventListener('mouseleave', function(){ if(!touched) stage.classList.remove('open'); });
+  stage.addEventListener('click', function(e){
+    var photo = e.target.closest ? e.target.closest('.photo') : null;
+    if(photo){
+      showToast('「' + (photo.getAttribute('data-name') || '截图') + '」已复制（网页演示）');
+      e.stopPropagation();
+      return;
+    }
+    /* 触屏 / 无悬停设备：点按空白切换 */
+    if(window.matchMedia('(hover: none)').matches){
+      touched = true;
+      stage.classList.toggle('open');
+    }
+  });
+  /* 加载后自动演示一次，让人知道这里有东西可以摸 */
+  setTimeout(function(){
+    stage.classList.add('open');
+    setTimeout(function(){ if(!stage.matches(':hover')) stage.classList.remove('open'); }, 4200);
+  }, 700);
+
+  function showToast(msg){
+    toastText.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function(){ toast.classList.remove('show'); }, 1800);
+  }
+
+  /* ===== 滚动浮现 ===== */
+  var revealEls = document.querySelectorAll('.reveal');
+  if('IntersectionObserver' in window){
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(en){
+        if(en.isIntersecting){ en.target.classList.add('in'); io.unobserve(en.target); }
+      });
+    }, {threshold:.12, rootMargin:'0px 0px -6% 0px'});
+    revealEls.forEach(function(el){ io.observe(el); });
+  } else {
+    revealEls.forEach(function(el){ el.classList.add('in'); });
+  }
+
+  /* ===== 性能条：进入视口后展开 ===== */
+  var perfPanel = document.getElementById('perfPanel');
+  var bars = perfPanel.querySelectorAll('.bar-fill');
+  function fillBars(){
+    bars.forEach(function(b, i){
+      setTimeout(function(){ b.style.width = b.getAttribute('data-w') + '%'; }, i * 140);
+    });
+  }
+  if('IntersectionObserver' in window){
+    var pio = new IntersectionObserver(function(entries){
+      entries.forEach(function(en){
+        if(en.isIntersecting){ fillBars(); pio.disconnect(); }
+      });
+    }, {threshold:.3});
+    pio.observe(perfPanel);
+  } else { fillBars(); }
+
+  /* ===== 复制校验值 ===== */
+  var copyBtn = document.getElementById('copy-sha');
+  var shaLine = document.getElementById('sha-line');
+  if(copyBtn && shaLine){
+    copyBtn.addEventListener('click', function(){
+      var text = shaLine.textContent.trim();
+      var done = function(){
+        var old = copyBtn.textContent;
+        copyBtn.textContent = '已复制';
+        setTimeout(function(){ copyBtn.textContent = old; }, 1400);
+      };
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(text).then(done, function(){});
       } else {
         var ta = document.createElement('textarea');
-        ta.value = text; document.body.appendChild(ta); ta.select();
-        try { document.execCommand('copy'); done(); } catch (e) {}
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); done(); } catch(e){}
         document.body.removeChild(ta);
       }
     });
-  })();
+  }
+
+  /* ===== 版本与体积自动跟上（拿不到就保留 HTML 写死的值，不影响下载） ===== */
+  if(window.fetch){
+    fetch('https://api.github.com/repos/zy2755/picline/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(rel){
+        if(!rel || !rel.tag_name) return;
+        var v = rel.tag_name.replace(/^v/, '');
+        var assets = rel.assets || [];
+        var pick = function(kw){
+          for(var i = 0; i < assets.length; i++){
+            if(assets[i].name.indexOf(kw) > -1) return assets[i];
+          }
+          return null;
+        };
+        var kb = function(a){ return Math.round(a.size / 1024) + ' KB'; };
+        var portable = pick('portable.exe');
+        var setup = pick('setup.exe');
+        var zip = pick('portable.zip');
+        var setText = function(id, s){ var el = document.getElementById(id); if(el) el.textContent = s; };
+        if(portable){
+          var b = document.getElementById('dl-portable');
+          if(b){ b.href = portable.browser_download_url; b.querySelector('.sz').textContent = kb(portable); }
+          setText('fn-portable', portable.name);
+        }
+        if(setup){
+          var s2 = document.getElementById('dl-setup');
+          if(s2){ s2.href = setup.browser_download_url; s2.querySelector('.sz').textContent = kb(setup); }
+          setText('fn-setup', setup.name);
+        }
+        if(zip){
+          var z = document.getElementById('dl-zip');
+          if(z){ z.href = zip.browser_download_url; z.querySelector('.sz').textContent = kb(zip); }
+          setText('fn-zip', zip.name);
+        }
+        setText('ver-hero', 'v' + v);
+        setText('ver-kicker', 'v' + v);
+        setText('sz-final', 'v' + v + ' · Windows x64');
+        if(portable){
+          var main = document.getElementById('dl-main');
+          if(main){
+            main.href = portable.browser_download_url;
+            var heroSz = document.getElementById('sz-hero');
+            if(heroSz) heroSz.textContent = kb(portable) + ' · 免安装';
+          }
+        }
+      })
+      .catch(function(){ /* 离线或限流：保持静态值 */ });
+  }
+})();
 </script>
 </body>
 </html>
