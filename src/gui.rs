@@ -1378,6 +1378,15 @@ fn add_tray(hwnd: isize) {
 const IDI_APP: u16 = 101;
 
 fn load_app_icon() -> isize {
+    // 托盘图标尺寸跟随系统 DPI：150% 缩放时 SM_CXSMICON = 24。
+    // 之前写死 16，系统会把 16px 的图放大到 24px —— 边缘发虚，看着"糊"。
+    // assets/icon.ico 已备 16/20/24/32/40/48/64/128/256 九个尺寸，按需挑最接近的。
+    let (cx, cy) = unsafe {
+        let w = GetSystemMetrics(49); // SM_CXSMICON
+        let h = GetSystemMetrics(50); // SM_CYSMICON
+        if w > 0 && h > 0 { (w, h) } else { (16, 16) }
+    };
+    crate::trace::ev("icon_size", &format!("{}x{}", cx, cy));
     // 1) exe 内嵌资源（build.rs 用 rc.exe 编进去的）。
     //    portable 单文件不依赖任何旁边的 assets/ 目录，这是唯一来源。
     unsafe {
@@ -1386,8 +1395,8 @@ fn load_app_icon() -> isize {
             inst,
             IDI_APP as usize as *const u16,
             IMAGE_ICON,
-            16,
-            16,
+            cx,
+            cy,
             0, // LR_DEFAULTCOLOR
         );
         if h != 0 {
@@ -1403,7 +1412,7 @@ fn load_app_icon() -> isize {
     for c in candidates.into_iter().flatten() {
         if c.exists() {
             let p = wide(&c.to_string_lossy());
-            let h = unsafe { LoadImageW(0, p.as_ptr(), IMAGE_ICON, 16, 16, 0x0010) }; // LR_LOADFROMFILE
+            let h = unsafe { LoadImageW(0, p.as_ptr(), IMAGE_ICON, cx, cy, 0x0010) }; // LR_LOADFROMFILE
             if h != 0 {
                 crate::trace::ev("icon_source", "file");
                 return h;
