@@ -1287,7 +1287,12 @@ git tag `v0.1.5`，Release 附三件套 + `SHA256SUMS.txt`。
 **同步更新的引用**：`README.md` 三行下载表文件名、`docs/index.html`
 （两个下载链接、`ver-note`、SHA256 段标题与哈希）、`scripts/record-demo.py` 里的便携版文件名。
 
-**本机部署**：替换 `%LOCALAPPDATA%\Programs\图墙\picline-core.exe` 为 0.1.6（哈希与验收二进制一致）。
+**本机部署实测**（16:52）：`%LOCALAPPDATA%\Programs\图墙\picline-core.exe` 由 0.1.5
+（`EC6574FF…`）换成 0.1.6（`65240EF4…`，与产物逐字节一致）。旧实例经 message-only 控制窗口发
+`WM_COMMAND(7)` 优雅退出（走正常清理，托盘图标不残留，非强杀），旧 exe 备份在
+`%TEMP%\picline-0.1.5-backup.exe`；退出后文件句柄有约 1~2 秒释放延迟，首次覆盖会报"正由另一进程
+使用"，重试即可。新实例由 explorer 拉起（父进程 explorer，不随构建会话回收），
+单实例互斥正常、5 线程、稳定后 20.2 MB。
 
 git tag `v0.1.6`，Release 附三件套 + `SHA256SUMS.txt`。
 
